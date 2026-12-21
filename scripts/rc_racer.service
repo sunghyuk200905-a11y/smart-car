@@ -1,0 +1,27 @@
+# 부팅 시 자동 실행 (scripts/setup_pi.sh --service 가 경로/사용자를 채워 설치).
+# 기본은 safe 모드 + 10초 출발 대기. 대회용으로 바꾸려면:
+#   sudo systemctl edit rc_racer   →  [Service] Environment=RACER_ARGS=--mode race --start-delay 5
+[Unit]
+Description=RC Racer autonomous driving
+# 시리얼 포트는 main.py 가 자동 검색(serial.port: auto) + 핸드셰이크로 기다린다
+After=multi-user.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@ROOT@
+Environment=PYTHONUNBUFFERED=1
+Environment=RACER_ARGS=--mode safe --start-delay 10
+ExecStart=/usr/bin/python3 @ROOT@/main.py $RACER_ARGS
+# SIGTERM → main.py 가 정지 명령을 보내고 로그를 닫은 뒤 종료
+KillSignal=SIGTERM
+TimeoutStopSec=5
+# 주행 프로세스를 다른 작업보다 우선 (실시간 스케줄링까지는 쓰지 않음: 스레드 기아 위험)
+Nice=-10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=0
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

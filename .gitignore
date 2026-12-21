@@ -1,0 +1,12 @@
+runs/
+__pycache__/
+*.pyc
+.pytest_cache/
+calib/servo_points.yaml
+calib/distance_samples.csv
+models/train/
+datasets/
+captures/
+models/racer_imx/
+*.whl
+.env

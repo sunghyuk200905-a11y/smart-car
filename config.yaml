@@ -1,0 +1,203 @@
+# =====================================================================
+#  RC Racer 설정 파일
+#  - 단위: 거리 cm, 속도 cm/s, 가속도 cm/s^2, 각도 deg, 시간 s (명시된 경우 ms)
+#  - 좌표계(차량): 원점 = 뒷바퀴 축 중앙, x = 오른쪽(+), y = 전방(+)
+#  - 맨 아래 profiles: safe / race / debug 가 기본값을 덮어씀  (--mode 로 선택)
+# =====================================================================
+
+vehicle:
+  # differential = 4륜 스키드 스티어 키트 (좌우 바퀴 속도 차로 회전, 서보 없음)
+  # ackermann    = 앞바퀴 서보 조향 RC카
+  # 펌웨어 rc_racer.ino 의 DRIVE_DIFF 와 반드시 맞출 것 (시작할 때 자동 확인)
+  drive: differential
+  # 좌표 원점: ackermann = 뒷바퀴 축 중앙 / differential = 앞뒤 바퀴 축의 중간 (차체가 도는 중심)
+  # 아래 '뒷축 기준' 이라고 적힌 모든 거리는 이 원점 기준으로 잰다
+  wheelbase_cm: 26.0            # ackermann: 실측 축거 / differential: 조향 계산용 가상 축거 (바꿀 필요 없음)
+  rear_axle_to_front_bumper_cm: 34.0   # 원점 → 앞범퍼 (실측)
+  max_steer_deg: 26.0           # ackermann: 서보 최대 조향각 / differential: 가상 조향각 한계 (최소 회전반경 = 축거/tan)
+  # ---- differential 전용 ----
+  track_width_eff_cm: 20.0      # 유효 윤거. 미끄러짐 때문에 실측 좌우 바퀴 간격보다 크다
+                                # → tools/calibrate_drive.py turn 으로 측정 (calib/drive_cal.yaml 이 덮어씀)
+  max_speed_cms: 80.0           # 하드웨어 최고속도 (TT 기어모터 7.4V ≈ 70~90). 모든 프로파일의 v_max 상한
+  diff_max_ratio: 0.9           # 좌우 속도차 / 주행속도 상한 (1 이상이면 안쪽 바퀴가 역회전)
+  calibration_file: calib/drive_cal.yaml
+
+camera:
+  main_size: [640, 480]       # IMX500 박스 좌표·HSV 검증용 (RGB888)
+  lores_size: [320, 240]      # 차선용 (YUV420 → Y 평면만 사용, 색변환 없음)
+  fps: 30                     # IMX500(AI Camera)는 2028x1520 모드에서 최대 30fps
+  buffer_count: 3             # 버퍼가 많으면 오래된 프레임이 쌓여 지연↑ → 최소화
+  # 해석적 버드아이뷰용 카메라 모델 (calibrate_birdseye.py 결과가 있으면 그쪽을 사용)
+  hfov_deg: 66.0
+  height_cm: 18.0
+  pitch_deg: 18.0             # 아래로 기운 각. 단일 카메라라 차선(아래)과 표지판·신호등(위)의 절충값
+  y_from_rear_axle_cm: 22.0   # 카메라의 뒷축 기준 전방 위치
+  homography_file: null       # 예: calib/homography.npy (ground cm -> lores px)
+  imx500_model: /usr/share/imx500-models/imx500_network_ssd_mobilenetv2_fpnlite_320x320_pp.rpk
+
+lane:
+  bev_size: [160, 160]          # 버드아이뷰 W,H (px). 0.5cm/px → 차선 처리 1ms 미만 목표
+  bev_x_range_cm: [-60.0, 60.0]  # 급커브(R≈1m)에서도 차선이 BEV 안에 들어오도록
+  bev_y_range_cm: [42.0, 122.0] # 뒷축 기준 전방 거리 (42cm 미만은 카메라 사각)
+  lane_color: white             # white | black (테이프 색)
+  adaptive_block: 25            # 적응형 이진화 블록(px, 홀수). 테이프 폭의 3~5배
+  adaptive_c: -15               # 음수일수록 엄격 (주변보다 이만큼 밝아야 차선)
+  n_bands: 16                   # 슬라이딩 윈도우 개수 (BEV 세로 분할)
+  window_margin_cm: 9.0         # 초기 탐색(sliding window) 반폭
+  search_margin_cm: 5.0         # search-around-poly 반폭 (직전 결과 주변만)
+  min_band_pixels: 4            # 윈도우 유효 최소 픽셀
+  min_bands: 4                  # 차선 1개 피팅 최소 윈도우 수
+  lane_width_cm: 45.0           # 좌우 차선 중심 간 거리
+  lane_width_tol_cm: 12.0
+  hold_time_s: 0.5              # 차선 소실 시 예측값 유지 시간
+  kalman:
+    # 상태 = 보이는 영역 안 3개 거리(가까움/중간/멂)에서의 중심선 x (cm)
+    q: [30.0, 60.0, 120.0]      # 프로세스 노이즈 cm^2/s (+ 이동 1m 당 같은 양)
+    r: [1.0, 2.0, 5.0]          # 측정 노이즈 cm^2 (신뢰도로 스케일됨)
+    gate_chi2: 20.0             # 마할라노비스 게이트 (3자유도, 이상치 거부)
+    reset_after_rejects: 4
+  stopline:
+    enabled: true
+    min_fill: 0.55              # 차선 사이 영역에서 가로줄이 차지해야 할 비율
+    min_rows: 2
+    side_margin_cm: 6.0
+    search_before_cm: 150.0     # 신호등/표지판 앞 이 거리 안의 정지선을 정지 기준으로 사용
+    # 측정거리 → 실제거리 보정 테이블 [measured_cm, true_cm]  (tools/calibrate_distance.py --stopline)
+    correction_table: [[40, 40], [80, 80], [120, 120]]
+
+perception:
+  enabled: true
+  score_threshold: 0.45
+  # ---- 검출 모델 ----
+  # 기본값 = 기본 COCO 모델 (person / stop sign / traffic light 만. 신호등 색은 HSV 로 판정)
+  # 커스텀 모델로 바꾸려면 (tools/train_imx500.py 가 끝에 정확한 값을 출력함):
+  #   camera.imx500_model: models/racer_imx/network.rpk
+  #   perception.model_preset: yolo_imx
+  #   perception.labels_file: models/racer_imx/labels.txt
+  model_preset: coco_ssd        # coco_ssd | yolo_imx  (박스 순서/정규화 형식)
+  labels_file: models/coco_labels.txt   # 한 줄에 클래스 하나 ('-' = 빈 id). 있으면 labels 대신 사용
+  label_aliases: {}             # 라벨 파일 이름 → behavior 이름 (traffic light→traffic_light, stop sign→stop 은 기본)
+  bbox_normalization: null      # null = 프리셋/rpk 값 사용
+  bbox_order: null
+  # labels_file 이 없을 때 쓰는 id → 이름 (behavior 는 이름으로 동작: person, stop, slow, left, right,
+  # light_red / light_yellow / light_green, traffic_light(색은 HSV)).  ★ 커스텀 모델 학습 클래스 순서의 기준 ★
+  # (예전 이름 red_light / yellow_light / green_light 도 자동으로 새 이름으로 바뀐다)
+  labels: {0: person, 1: light_red, 2: light_yellow, 3: light_green, 4: stop, 5: slow, 6: left, 7: right}
+  roi_x_frac: [0.15, 0.85]      # 사람: 이 가로 범위(화면비) 안에 있어야 '경로 위'로 판단
+  tracker:
+    iou_threshold: 0.25
+    confirm_frames: 3           # N프레임 연속 확인 후 상태 전환
+    max_misses: 4
+  signs:                         # 이름: {action, ...}  action = stop | slow | turn
+    stop:  {action: stop, trigger_dist_cm: 300, hold_s: 2.0, cooldown_s: 6.0, stop_before_cm: 25}
+    slow:  {action: slow, trigger_dist_cm: 80, speed_scale: 0.5, duration_s: 3.0, cooldown_s: 5.0}
+    left:  {action: turn, side: left, trigger_dist_cm: 80, duration_s: 2.5, cooldown_s: 5.0}
+    right: {action: turn, side: right, trigger_dist_cm: 80, duration_s: 2.5, cooldown_s: 5.0}
+  traffic_light:
+    classes: {light_red: red, light_yellow: yellow, light_green: green, traffic_light: hsv}
+    confirm_frames: 3
+    stop_before_cm: 35          # 정지선이 안 보일 때 신호등 앞 정지 거리
+    lost_release_s: 3.0         # 빨간불 정지 중 신호등이 사라지면 이 시간 뒤 재출발
+    hsv:                         # 박스 내부 색 검증 (OpenCV H: 0~179)
+      min_ratio: 0.08
+      min_s: 90
+      min_v: 120
+      red:    [[0, 10], [165, 179]]
+      yellow: [[15, 35]]
+      green:  [[45, 95]]
+  person:
+    slow_dist_cm: 140
+    stop_dist_cm: 80
+    stop_gap_cm: 35             # 사람 앞 이 거리에서 정지
+    slow_speed_scale: 0.4
+    clear_frames: 6             # 사람이 이만큼 연속으로 안 보이면 해제
+    resume_delay_s: 0.6
+  # 박스 높이(px, main_size 기준) → 거리(cm)  (tools/calibrate_distance.py 로 생성)
+  distance_tables:
+    person:      [[40, 300], [60, 200], [80, 150], [120, 100], [170, 70], [240, 50]]
+    stop:        [[12, 300], [18, 200], [24, 150], [36, 100], [52, 70], [72, 50]]
+    slow:        [[12, 300], [18, 200], [24, 150], [36, 100], [52, 70], [72, 50]]
+    left:        [[12, 300], [18, 200], [24, 150], [36, 100], [52, 70], [72, 50]]
+    right:       [[12, 300], [18, 200], [24, 150], [36, 100], [52, 70], [72, 50]]
+    light_red:   [[16, 300], [24, 200], [32, 150], [48, 100], [70, 70], [96, 50]]
+    light_yellow: [[16, 300], [24, 200], [32, 150], [48, 100], [70, 70], [96, 50]]
+    light_green: [[16, 300], [24, 200], [32, 150], [48, 100], [70, 70], [96, 50]]
+  distance_tables_file: calib/distance_tables.yaml   # 있으면 위 값을 덮어씀
+
+control:
+  steering: pure_pursuit        # pure_pursuit | stanley
+  lookahead_min_cm: 50.0        # Ld = clip(min + gain*v, min, max). BEV 가장 가까운 곳(42cm)보다 커야 함
+  lookahead_gain_s: 0.30
+  lookahead_max_cm: 95.0
+  target_fov_half_deg: 27.0     # 목표점이 이 각도(카메라 반화각 33°-여유) 밖이면 Ld 축소
+  stanley_k: 2.0
+  stanley_soft: 15.0
+  steer_rate_dps: 450.0         # 조향 변화율 제한 (떨림 방지)
+  steer_lpf_alpha: 0.6          # 1=필터 없음
+  min_hz: 40.0                  # 새 프레임이 없어도 이 주기로 예측 기반 명령 송신
+  speed:
+    v_max: 160.0
+    v_min: 35.0
+    a_lat_max: 300.0            # 허용 횡가속도 → 곡률별 최고속도 v = sqrt(a/κ)
+    a_accel: 220.0
+    a_decel: 350.0
+    preview_cm: 90.0            # 이 거리 앞의 곡률까지 보고 미리 감속
+    lost_speed: 0.0             # hold_time 지나서도 차선을 못 찾으면 목표 속도
+  stop:
+    a_brake: 160.0              # 정지 프로파일 감속도 (v = sqrt(2 a d))
+    creep_speed: 14.0
+    creep_dist_cm: 5.0
+    tol_cm: 1.0
+    latency_comp_s: 0.06        # 명령→실제 반영 지연 보상
+    stopline_margin_cm: 3.0     # 앞범퍼가 정지선 앞 이 거리에 멈춤
+
+servo:                          # ackermann 전용 (differential 이면 사용 안 함)
+  calibration_file: calib/servo_cal.yaml
+  center_us: 1500
+  min_us: 1100
+  max_us: 1900
+  # 조향각(deg, +오른쪽) → 펄스(us). 비선형 보정 테이블 (tools/calibrate_servo.py)
+  table: [[-26, 1100], [-13, 1300], [0, 1500], [13, 1700], [26, 1900]]
+
+serial:
+  port: auto                    # auto = /dev/serial/by-id → ttyACM* → ttyUSB* 순서로 찾음. 고정하려면 /dev/ttyACM0
+  handshake_s: 4.0              # 시작 시 아두이노 응답 대기 (Uno 는 포트를 열면 리셋 → ~1.6s)
+  link_timeout_s: 0.5           # 주행 중 상태 회신이 이만큼 끊기면 경고 + 정지
+  baud: 1000000                 # 실패 시 115200 (Arduino 쪽 BAUD 와 맞출 것)
+  keepalive_hz: 20.0            # 새 명령이 50ms 없을 때만 재전송 (아두이노 failsafe 250ms)
+
+power:                          # 배터리 (펌웨어 HAS_VBAT 1 일 때만 동작, 0 이면 무시)
+  warn_v: 6.8                   # 5초 이상 이 전압 미만 → 경고 (18650 2개 기준)
+  stop_v: 6.4                   # 5초 이상 이 전압 미만 → 정지 (과방전 보호)
+
+logging:
+  dir: runs
+  enabled: true
+  record_video: false           # Y 평면 raw 저장 (replay.py 용)
+
+sim:
+  track: oval                   # oval | stopline_straight
+  world_px_per_cm: 2.0
+  noise_std: 6.0
+  sensor_latency_ms: 0.0        # 실제 센서 readout 지연 모사 (0 = 소프트웨어 지연만 측정)
+  infer_hz: 20.0
+  infer_latency_ms: 45.0
+  objects: true
+  track_width_error: 1.0        # 시뮬 차량의 실제 유효 윤거 / config 값 (캘리브레이션 오차 모사)
+  encoder: false                # false = 엔코더 없는 키트 모사 (오도메트리 = 펌웨어 모델 추정)
+  open_loop_speed_error: 0.9    # 엔코더 없을 때 실제 속도 / 모델 추정 속도 (배터리 소모·마찰 오차)
+
+profiles:
+  safe:
+    control:
+      speed: {v_max: 90.0, a_lat_max: 180.0, a_accel: 120.0}
+      lookahead_min_cm: 55.0
+  race:
+    control:
+      speed: {v_max: 200.0, a_lat_max: 380.0, a_accel: 300.0, a_decel: 450.0, preview_cm: 110.0}
+      lookahead_gain_s: 0.28
+      steer_rate_dps: 600.0
+  debug:
+    control:
+      speed: {v_max: 60.0}
+    logging: {record_video: true}

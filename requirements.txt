@@ -1,0 +1,13 @@
+# Raspberry Pi 5 (Raspberry Pi OS Trixie 64-bit, Lite 권장): pip 대신 apt 로 설치한다
+#   bash scripts/setup_pi.sh     (python3-picamera2 python3-opencv python3-munkres ... imx500-all imx500-tools)
+#   (picamera2 / IMX500 은 apt 패키지 사용 — pip 로 설치하지 말 것.
+#    venv 를 쓰려면: python3 -m venv --system-site-packages ~/venv)
+# 아래는 PC(시뮬레이터) 용:
+# 그 외:
+numpy>=1.24
+pyyaml>=6.0
+pyserial>=3.5
+psutil>=5.9
+matplotlib>=3.6     # tools/analyze_run.py
+# PC 에서 시뮬레이터/튜닝만 할 때: pip install opencv-python-headless
+pytest>=7           # tests
