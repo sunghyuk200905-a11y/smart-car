@@ -58,6 +58,9 @@ class PiCamera:
             buffer_count=int(c["buffer_count"]),
             queue=False,
         )
+        if c.get("rotate_180"):
+            from libcamera import Transform
+            config["transform"] = Transform(hflip=1, vflip=1)
         self.picam2.configure(config)
         w, h = self.size
         # 링버퍼: 소비자(차선·로거)가 처리하는 동안 덮어쓰이지 않도록 4개 순환

@@ -25,11 +25,12 @@ vehicle:
 camera:
   main_size: [640, 480]       # IMX500 박스 좌표·HSV 검증용 (RGB888)
   lores_size: [320, 240]      # 차선용 (YUV420 → Y 평면만 사용, 색변환 없음)
+  rotate_180: true            # 카메라를 거꾸로(180도) 달았을 때 true
   fps: 30                     # IMX500(AI Camera)는 2028x1520 모드에서 최대 30fps
   buffer_count: 3             # 버퍼가 많으면 오래된 프레임이 쌓여 지연↑ → 최소화
   # 해석적 버드아이뷰용 카메라 모델 (calibrate_birdseye.py 결과가 있으면 그쪽을 사용)
   hfov_deg: 66.0
-  height_cm: 18.0
+  height_cm: 25.0
   pitch_deg: 18.0             # 아래로 기운 각. 단일 카메라라 차선(아래)과 표지판·신호등(위)의 절충값
   y_from_rear_axle_cm: 22.0   # 카메라의 뒷축 기준 전방 위치
   homography_file: null       # 예: calib/homography.npy (ground cm -> lores px)

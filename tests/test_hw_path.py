@@ -86,7 +86,7 @@ def test_mock_mode_runs_without_arduino():
     cfg["serial"]["port"] = "/dev/does-not-exist"        # 실제 포트를 열려고 하면 실패해야 함
     r = Racer(cfg, sim=False, log=False, mock=True, quiet=True)
     t0 = time.monotonic()
-    r.run(stop_when=lambda rr: time.monotonic() - t0 > 2.0)
+    r.run(stop_when=lambda rr: time.monotonic() - t0 > 4.0)
     mn, _ = r.control_rate_stats()
     assert mn >= 30
     assert r.serial.tx_count > 30

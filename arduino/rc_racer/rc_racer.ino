@@ -29,20 +29,20 @@
 #define DRIVE_DIFF 1          // 1: 스키드 스티어(4륜 키트, L298N 2채널)  0: 서보 조향 + 모터 1채널
 #define HAS_ENCODER 0         // 1: 휠 엔코더 있음 (폐루프).  ★ 엔코더가 없으면 반드시 0 ★
 #define ENC_QUADRATURE 0      // 1: 엔코더 A/B 2채널로 방향 판별, 0: A 채널만 (방향은 명령 부호)
-#define HAS_VBAT 1            // 1: A0 에 배터리 분압 회로(10k/4.7k) 연결함, 0: 없음 → 공칭 전압 사용  ★ 분압 회로를 빼면 0 ★
+#define HAS_VBAT 0            // 1: A0 에 배터리 분압 회로(10k/4.7k) 연결함, 0: 없음 → 공칭 전압 사용  ★ 분압 회로를 빼면 0 ★
 #define MOTOR_ESC 0           // (DRIVE_DIFF 0 일 때만) 1: ESC(서보 펄스), 0: H-bridge
 #define INVERT_LEFT 0         // 앞으로 명령했는데 왼쪽 바퀴가 뒤로 돌면 1 (또는 모터 선 두 가닥을 바꿈)
 #define INVERT_RIGHT 0        // 오른쪽 바퀴 반대 회전 시 1
 
 // ======================= 2) 핀 (docs/01_HARDWARE_WIRING.md 배선표와 동일) =======================
 // 모터 채널 0 = 왼쪽 (DRIVE_DIFF 0 이면 유일한 구동 모터)
-const uint8_t PIN_PWM_L = 5;  // L298N ENA (점퍼 제거!) — Timer0 PWM 980Hz
-const uint8_t PIN_L1 = 7;     // L298N IN1
-const uint8_t PIN_L2 = 8;     // L298N IN2
+const uint8_t PIN_PWM_L = 6;  // L298N ENA (점퍼 제거!) — Timer0 PWM 980Hz
+const uint8_t PIN_L1 = 10;     // L298N IN1
+const uint8_t PIN_L2 = 11;     // L298N IN2
 // 모터 채널 1 = 오른쪽 (DRIVE_DIFF 1 일 때만)
-const uint8_t PIN_PWM_R = 6;  // L298N ENB (점퍼 제거!) — Timer0 PWM 980Hz
-const uint8_t PIN_R1 = 11;    // L298N IN3
-const uint8_t PIN_R2 = 12;    // L298N IN4
+const uint8_t PIN_PWM_R = 5;  // L298N ENB (점퍼 제거!) — Timer0 PWM 980Hz
+const uint8_t PIN_R1 = 8;    // L298N IN3
+const uint8_t PIN_R2 = 9;    // L298N IN4
 // 서보 조향 차체 전용 (DRIVE_DIFF 0)
 const uint8_t PIN_SERVO = 9;  // 조향 서보 신호
 const uint8_t PIN_ESC = 10;   // ESC 신호 (MOTOR_ESC 1)
@@ -56,7 +56,7 @@ const uint8_t PIN_VBAT = A0;  // 배터리 분압 (HAS_VBAT 1)
 // ======================= 3) 물리 상수 (실측해서 바꿀 것) =======================
 const float VBAT_DIVIDER = (10.0f + 4.7f) / 4.7f;   // 분압 저항 비 (최대 15.6V 측정)
 const float VREF = 5.0f;
-const float VBAT_NOMINAL = 7.4f;                     // HAS_VBAT 0 일 때 쓰는 전압 (18650 2개 = 7.4V)
+const float VBAT_NOMINAL = 9.0f;                     // HAS_VBAT 0 일 때 쓰는 전압 (AA 알카라인 6개 = 9V)
 const float MM_PER_TICK = 2.5f;                      // 바퀴 둘레(mm) / (엔코더 PPR × 기어비)
 const uint16_t SERVO_MIN = 1000, SERVO_MAX = 2000, SERVO_CENTER = 1500;
 
