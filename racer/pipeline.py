@@ -185,7 +185,7 @@ class Racer:
             if fr.meta is not None and self.parser is not None:
                 self.infer_slot.put(fr)
             if hasattr(self.cam, "want_color"):
-                self.cam.want_color = self.behavior.want_color
+                self.cam.want_color = self.behavior.want_color or getattr(self.cam, "view_color", False)
             if self.logger and self.logger.record_video:
                 self.logger.frame(fr.seq, fr.t, fr.y)
 

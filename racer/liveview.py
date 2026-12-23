@@ -1,0 +1,152 @@
+"""주행 중 실시간 화면: 컬러 카메라 + 차선 + 인식 박스 + 상태, 그리고 정지 버튼 (main.py --view).
+
+제어 스레드와 분리된 저빈도(약 10fps) 그리기 전용. 최신 값을 엿보기만 하므로 주행 지연에 영향을 주지 않는다."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import cv2
+import numpy as np
+
+from .config import ROOT
+from .lane.birdseye import load_homography
+from .lane.detector import poly_eval
+
+PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RC카 화면</title><style>body{margin:0;background:#14181f;color:#eef1f5;font:17px/1.5 "Malgun Gothic",sans-serif;text-align:center;word-break:keep-all}
+img{display:block;margin:12px auto 0;width:min(96vw,860px);background:#000;aspect-ratio:4/3}#s{min-height:27px;margin:12px}
+button{font:inherit;font-weight:700;background:#c62828;color:#fff;border:0;border-radius:8px;padding:14px 56px;min-height:52px;cursor:pointer}
+p{color:#aab3c0;font-size:15px}</style><img id="v" alt="차 카메라 화면"><div id="s" role="status">연결 중</div><button id="b">정지</button>
+<p>파랑: 왼쪽 차선, 빨강: 오른쪽 차선, 초록: 가려는 길, 노란 네모: 알아본 것. 스페이스바로도 정지</p><script>
+const s=document.getElementById('s'),v=document.getElementById('v');let ok=false;
+const stop=()=>fetch('/stop',{method:'POST',headers:{'X-Panel':'1'}});document.getElementById('b').onclick=stop;
+addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();stop()}});
+setInterval(async()=>{try{const j=await(await fetch('/state')).json();s.textContent=j.text;if(!ok){ok=true;v.src='/stream?'+Date.now()}}
+catch(e){s.textContent='주행이 끝났어';ok=false}},400);</script></html>"""
+
+
+class LiveView:
+    def __init__(self, racer, port=8080):
+        self.r = racer
+        self.stop_ev = threading.Event()
+        self.jpg = None
+        self.t_go = None                 # 출발 예정 시각 (대기 표시용)
+        self._run = True
+        cam = racer.cfg["camera"]
+        self.H = load_homography(cam, racer.lores, ROOT)
+        self.scale = np.array(racer.cfg["camera"]["main_size"], float) / np.array(racer.lores, float)
+        self.srv = ThreadingHTTPServer(("0.0.0.0", port), self._handler())
+        self.srv.daemon_threads = True
+        threading.Thread(target=self.srv.serve_forever, name="view_http", daemon=True).start()
+        threading.Thread(target=self._loop, name="view_draw", daemon=True).start()
+
+    def text(self):
+        if self.t_go and time.monotonic() < self.t_go:
+            return f"{self.t_go - time.monotonic():.0f}초 뒤 출발! 손 떼고 비켜줘"
+        if self.stop_ev.is_set():
+            return "정지했어"
+        beh = getattr(self.r, "last_beh", None)
+        if beh is None:
+            return "카메라 준비 중"
+        why = beh.reason or ""
+        c = self.r.corner
+        if why.startswith("person"):
+            return "사람을 보고 " + ("멈춤" if beh.v_limit <= 1 else "천천히 가는 중")
+        if why and why != "none":
+            return f"표지판이나 신호등 때문에 속도 조절 중 ({why})"
+        if c is not None and c.state != "idle":
+            return {"approach": "커브로 가는 중", "pivot": "커브 도는 중", "settle": "커브 끝, 차선 찾는 중"}[c.state]
+        return f"달리는 중 {self.r.v_plan:.0f}cm/s" if self.r.v_plan > 1 else "길을 못 찾아서 멈춤"
+
+    def draw(self):
+        r = self.r
+        img = None
+        lock = getattr(r.cam, "_main_lock", None)
+        if lock is not None:
+            r.cam.view_color = True
+            with lock:
+                img = r.cam._main.copy() if r.cam._main_t else None
+        if img is None:
+            _, fr = r.frame_slot.peek()
+            if fr is None:
+                return None
+            img = cv2.resize(cv2.cvtColor(fr.y, cv2.COLOR_GRAY2BGR), tuple(r.cfg["camera"]["main_size"]))
+        _, st = r.state_slot.peek()
+        if st is not None and st.valid:
+            be = r.lane.det.be
+            ys = np.linspace(be.y0, be.y1, 25)
+            half = 0.5 * r.lane.lane_w
+            for off, col, w in ((-half, (255, 120, 0), 3), (half, (0, 0, 255), 3), (0.0, (0, 220, 0), 5)):
+                p = np.stack([poly_eval(st.coef, ys) + off, ys, np.ones_like(ys)], 1) @ self.H.T
+                p = p[:, :2] / p[:, 2:3] * self.scale
+                p = p[np.isfinite(p).all(1) & (np.abs(p) < 5000).all(1)]
+                if len(p) > 1:
+                    cv2.polylines(img, [p.astype(np.int32)], False, col, w, cv2.LINE_AA)
+        for t in list(r.tracker.tracks):
+            x, y, w, h = (int(q) for q in t.box)
+            cv2.rectangle(img, (x, y), (x + w, y + h), (0, 230, 255), 2)
+            cv2.putText(img, f"{t.cls} {t.score:.2f}", (x + 3, max(16, y + 18)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 230, 255), 2)
+        return img
+
+    def _loop(self):
+        while self._run:
+            try:
+                img = self.draw()
+                if img is not None:
+                    ok, enc = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                    if ok:
+                        self.jpg = enc.tobytes()
+            except Exception as e:      # 화면 문제로 주행이 멈추면 안 된다
+                self.err = e
+            time.sleep(0.1)
+
+    def _handler(self):
+        me = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _out(self, b, ct, code=200):
+                self.send_response(code)
+                self.send_header("Content-Type", ct)
+                self.send_header("Content-Length", str(len(b)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self):
+                if self.path == "/":
+                    self._out(PAGE.encode(), "text/html; charset=utf-8")
+                elif self.path == "/state":
+                    self._out(json.dumps({"text": me.text()}, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+                elif self.path == "/frame.jpg":
+                    self._out(me.jpg or b"", "image/jpeg")
+                elif self.path.startswith("/stream"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=f")
+                    self.end_headers()
+                    try:
+                        while me._run:
+                            if me.jpg:
+                                self.wfile.write(b"--f\r\nContent-Type: image/jpeg\r\n\r\n" + me.jpg + b"\r\n")
+                            time.sleep(0.1)
+                    except OSError:
+                        pass
+                else:
+                    self._out(b"", "text/plain", 404)
+
+            def do_POST(self):
+                if self.path == "/stop" and self.headers.get("X-Panel") == "1":
+                    me.stop_ev.set()
+                    return self._out(b"{}", "application/json")
+                self._out(b"{}", "application/json", 403)
+        return H
+
+    def close(self):
+        self._run = False
+        self.srv.shutdown()
+        self.srv.server_close()

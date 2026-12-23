@@ -38,6 +38,7 @@ def main():
                     help="실제 아두이노에 연결하되 모터 ENABLE 을 끔 (바퀴 안 돎)")
     ap.add_argument("--start-delay", type=float, default=0.0,
                     help="출발 전 대기(초). 부팅 자동시작(systemd)에서 손 뗄 시간 확보용")
+    ap.add_argument("--view", action="store_true", help="실시간 화면 + 정지 버튼: http://<Pi IP>:8080")
     a = ap.parse_args()
     # systemd stop / kill 은 SIGTERM → KeyboardInterrupt 로 바꿔 Racer.run 의 finally(정지 명령 송신,
     # 로그 닫기)가 반드시 실행되게 한다. (펌웨어 250ms failsafe 는 최후 수단)
@@ -52,15 +53,25 @@ def main():
               mock=a.mock, no_motor=a.no_motor)
     print(f"[racer] mode={a.mode} sim={a.sim} mock={a.mock} v_max={cfg['control']['speed']['v_max']:.0f}cm/s "
           f"log={r.logger.dir if r.logger else None}")
+    view = None
+    if a.view:
+        from racer.liveview import LiveView
+        view = LiveView(r)
+        view.t_go = time.monotonic() + a.start_delay
+        print("[racer] view: http://<Pi IP>:8080", flush=True)
+    stop_when = (lambda _: view.stop_ev.is_set()) if view else None
     if a.start_delay > 0:
         print(f"[racer] {a.start_delay:.0f}s 후 출발", flush=True)
         try:
-            time.sleep(a.start_delay)
+            if view is None:
+                time.sleep(a.start_delay)
+            elif view.stop_ev.wait(a.start_delay):      # 출발 전에 정지 버튼
+                return
         except KeyboardInterrupt:
             return
     from racer.comm.serial_link import LinkError
     try:
-        r.run(duration=a.duration, laps=a.laps)
+        r.run(duration=a.duration, laps=a.laps, stop_when=stop_when)
     except LinkError as e:
         print(f"[racer] ✖ {e}", flush=True)
         sys.exit(2)
