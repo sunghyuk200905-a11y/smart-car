@@ -25,7 +25,7 @@ from racer.perception.verify import DistanceTable, LightColorVerifier  # noqa: E
 
 @pytest.fixture(scope="module")
 def cfg():
-    return load_config(None, None, ["lane.mode=poly", "perception.enabled=true", "camera.y_from_rear_axle_cm=22", "camera.x_offset_cm=0"])
+    return load_config(None, None, ["lane.mode=poly", "perception.enabled=true", "camera.y_from_rear_axle_cm=22", "camera.x_offset_cm=0", "camera.pitch_deg=18", "camera.ignore_boxes=[]"])
 
 
 # ---------------------------------------------------------------- protocol

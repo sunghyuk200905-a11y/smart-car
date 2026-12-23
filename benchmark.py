@@ -192,7 +192,7 @@ def bench_pipeline(cfg, seconds, hw=False, no_motor=False):
 
 
 # ---------------------------------------------------------------- 3. stop accuracy (sim)
-LEGACY = [("lane.mode", "poly"), ("perception.enabled", True), ("camera.y_from_rear_axle_cm", 22.0), ("camera.x_offset_cm", 0.0)]
+LEGACY = [("lane.mode", "poly"), ("perception.enabled", True), ("camera.y_from_rear_axle_cm", 22.0), ("camera.x_offset_cm", 0.0), ("camera.pitch_deg", 18.0), ("camera.ignore_boxes", [])]
 
 
 def bench_stop(cfg, scenario, v_max):

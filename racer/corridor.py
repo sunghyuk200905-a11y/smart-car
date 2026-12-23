@@ -47,6 +47,10 @@ class CorridorTracker:
         self.near_free = float(c["start_free_cm"])
         self.ld = float(c["lookahead_cm"])
         self.src = src_size
+        self.own = np.full((src_size[1], src_size[0]), 255, np.uint8)      # 0 = 내 차 부품이 가리는 곳
+        for a, b, c1, d in cfg["camera"].get("ignore_boxes") or []:
+            self.own[int(b * src_size[1]):int(math.ceil(d * src_size[1])),
+                     int(a * src_size[0]):int(math.ceil(c1 * src_size[0]))] = 0
         self.set_homography(H_ground_to_img)
         self.size = 1000
         self.reset()
@@ -56,6 +60,7 @@ class CorridorTracker:
         self.be = BirdsEye(H, self.src, (LW, int(y1)), (X0, X1), (0.0, y1))
         self.valid = cv2.erode(self.be.valid, np.ones((5, 5), np.uint8))
         self.valid[: 100 - 92] = 0
+        self.valid[self.be.warp(self.own, np.zeros_like(self.valid)) < 250] = 0
         self.bev = np.zeros((self.be.H, self.be.W), np.uint8)
 
     def reset(self):
@@ -376,15 +381,18 @@ class CorridorDriver:
         return v, d, -2 * d / self.B
 
 
-def _trace(m, side):
-    """영상 맨 아래쪽에서 시작해 한쪽 테이프의 가운데 점을 위로 따라간다. 꺾이거나 끊기면 멈춘다. 반환 (N,2) u,v"""
+def _trace(m, own=None):
+    """영상 맨 아래쪽에서 시작해 테이프 한 줄의 가운데 점을 위로 따라간다. 꺾이거나 끊기면 멈춘다. 반환 (N,2) u,v"""
     h, w = m.shape
+
+    def cut(v, a, b):                               # 내 차 부품에 가려 잘린 줄
+        return own is not None and (own[v, max(0, a - 1)] == 0 or own[v, min(w - 1, b)] == 0)
     pts, width, u, du, miss = [], None, None, 0.0, 0
     for v in range(h - 1, 0, -1):
         e = np.flatnonzero(np.diff(np.concatenate([[0], m[v], [0]]).astype(np.int8)))
         runs = [(e[i], e[i + 1]) for i in range(0, len(e), 2) if e[i + 1] - e[i] >= 2]
         if u is None:
-            c = [(a, b) for a, b in runs if (0.5 * (a + b) - 0.5 * w) * side > -0.12 * w and b - a < 0.35 * w]
+            c = [(a, b) for a, b in runs if a > 0 and b < w and b - a < 0.35 * w and not cut(v, a, b)]
             if not c:
                 continue
             a, b = min(c, key=lambda r: abs(0.5 * (r[0] + r[1]) - 0.5 * w))
@@ -398,7 +406,7 @@ def _trace(m, side):
             a, b = c[0]
             if b - a > 1.45 * width + 3:            # 가로 테이프를 만남
                 break
-        if a == 0 or b == w:                        # 화면 옆에서 잘린 부분은 가운데를 알 수 없다
+        if a == 0 or b == w or cut(v, a, b):                        # 화면 옆에서 잘린 부분은 가운데를 알 수 없다
             if pts:
                 break
             continue
@@ -411,23 +419,41 @@ def _trace(m, side):
     return np.array(pts)
 
 
-def fit_camera_tilt(blue, cam, size, lane_w, thr):
+def fit_camera_tilt(blue, cam, size, lane_w, thr, own=None):
     """직선 차로에 놓인 상태에서 두 줄이 나란하고 폭이 맞도록 카메라 기울기(pitch)와 옆 기울기(roll)를 찾는다.
     반환 (pitch_deg, roll_deg, 오차 cm) 또는 None (두 줄이 충분히 안 보임)."""
     from .lane.birdseye import ground_to_image_h
     if (blue.shape[1], blue.shape[0]) != tuple(size):
         blue = cv2.resize(blue, tuple(size), interpolation=cv2.INTER_LINEAR)
     m = (blue > 128 + thr).astype(np.uint8)
-    ends = []
-    for side in (-1, 1):
-        q = _trace(m, side)
-        if len(q) < 22:
-            return None
-        q = q[: max(22, int(0.9 * len(q)))]          # 꺾이기 직전 부분은 뺀다
+    if own is not None:
+        m[own == 0] = 0
+    n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+    keep = st[:, cv2.CC_STAT_AREA] >= 80
+    keep[0] = False
+    m = keep[lab].astype(np.uint8)
+    lines = []
+    for _ in range(6):                               # 아래에서부터 곧은 줄 두 개를 찾는다
+        q = _trace(m, own)
+        if not len(q):
+            break
+        lab = cv2.connectedComponents(m, connectivity=8)[1]
+        m[lab == lab[int(q[0, 1]), int(q[0, 0])]] = 0
+        while len(q) >= 14:                          # 곧은 부분만 남을 때까지 위에서부터 줄인다
+            p = np.polyfit(q[:, 1], q[:, 0], 1)
+            if np.std(q[:, 0] - np.polyval(p, q[:, 1])) < 0.8:
+                break
+            q = q[: int(0.92 * len(q))]
+        if len(q) < 14:
+            continue
+        q = q[: max(14, int(0.92 * len(q)))]
         p = np.polyfit(q[:, 1], q[:, 0], 1)
-        if np.std(q[:, 0] - np.polyval(p, q[:, 1])) > 1.6:
-            return None
-        ends.append([(np.polyval(p, v), v, 1.0) for v in (q[0, 1], q[-1, 1])])
+        lines.append([(np.polyval(p, v), v, 1.0) for v in (q[0, 1], q[-1, 1])])
+        if len(lines) == 2:
+            break
+    if len(lines) < 2:
+        return None
+    ends = sorted(lines, key=lambda e: e[1][0])
     P = np.array(ends[0] + ends[1]).T                # 왼쪽 가까운/먼, 오른쪽 가까운/먼
     if P[0, 2] - P[0, 0] < 0.15 * size[0]:
         return None

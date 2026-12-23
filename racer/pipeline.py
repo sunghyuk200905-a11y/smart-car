@@ -142,6 +142,7 @@ class Racer:
         self.corr = self.corr_drv = None
         self.tilt = None                         # (pitch, roll, 오차) 자동 보정 결과
         self.corr_out = None
+        self.need_tilt = bool(cfg["lane"].get("corridor", {}).get("auto_tilt")) and not cam_cfg.get("homography_file")
         if self.diff and cfg["lane"].get("mode", "poly") == "corridor":
             from .corridor import CorridorDriver, CorridorTracker
             self.corr = CorridorTracker(cfg, H, self.lores)
@@ -247,7 +248,7 @@ class Racer:
         cam = self.cfg["camera"]
         if cam.get("homography_file"):
             return
-        r = fit_camera_tilt(blue, cam, self.lores, self.corr.w, self.corr.thr)
+        r = fit_camera_tilt(blue, cam, self.lores, self.corr.w, self.corr.thr, self.corr.own)
         if r and r[2] < 1.5 and (self.tilt is None or r[2] < self.tilt[2] + 0.5):
             self.tilt = r
             cam["pitch_deg"], cam["roll_deg"] = r[0], r[1]
@@ -267,12 +268,12 @@ class Racer:
             last = seq
             waiting = time.monotonic() < self.hold_until
             if not moving:                      # 대기 중: 차를 옮겨 놓을 수 있으므로 지도를 매번 새로 시작
-                if auto and (time.monotonic() - t_fit > 3.0 if waiting else self.tilt is None and t_fit < 0):
+                if auto and (waiting or self.tilt is None) and time.monotonic() - t_fit > 1.0:
                     self._fit_tilt(fr.c.copy())
                     t_fit = time.monotonic()
                 self.corr.reset()
                 prev = None
-                moving = not waiting
+                moving = not waiting and not (self.need_tilt and self.tilt is None)
             t0 = time.perf_counter()
             cur = self._motion_at(fr.t)
             ds, dth = (0.0, 0.0) if prev is None else (cur[0] - prev[0], cur[1] - prev[1])
@@ -302,7 +303,8 @@ class Racer:
             vt, d, w = self.corr_drv.step(out, now)
             hw_stop = self._check_hardware(now)
             holding = now < self.hold_until
-            if hw_stop or holding:
+            no_tilt = self.need_tilt and self.tilt is None      # 각도를 모르면 바닥 위치가 틀리므로 출발하지 않는다
+            if hw_stop or holding or no_tilt:
                 vt = d = w = 0.0
                 self.corr_drv.pivoting = False
             if vt > v:                           # 출발만 부드럽게, 감속은 바로
@@ -322,7 +324,7 @@ class Racer:
             rot += we * dt
             self._motion.append((now, odo, rot))
             self.v_plan = v
-            self.last_why = why = "hold" if holding else "hw_stop" if hw_stop else self.corr_drv.why
+            self.last_why = why = "hold" if holding else "hw_stop" if hw_stop else "no_tilt" if no_tilt else self.corr_drv.why
             ctl_ms = (time.perf_counter() - t_wake) * 1e3
             self.prof.add_ms("control", ctl_ms)
             self.control_ticks += 1

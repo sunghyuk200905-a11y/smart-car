@@ -60,6 +60,7 @@ class LiveView:
                 return "카메라 준비 중"
             return {"drive": f"길 따라 달리는 중 {self.r.v_plan:.0f}cm/s", "pivot": "제자리에서 도는 중",
                     "end": "갈 길이 안 보여서 멈춤", "lost": "파란 테이프가 안 보여서 멈춤",
+                    "no_tilt": "두 줄이 잘 안 보여서 출발 못 함. 차를 직선 가운데에 놓아줘",
                     "hw_stop": "아두이노 연결 이상으로 멈춤"}.get(why, "준비 중")
         beh = getattr(self.r, "last_beh", None)
         if beh is None:
@@ -113,6 +114,7 @@ class LiveView:
         if fr is not None and fr.c is not None:
             m = cv2.resize((fr.c > 128 + r.corr.thr).astype(np.uint8), (img.shape[1], img.shape[0]),
                            interpolation=cv2.INTER_NEAREST)
+            m[cv2.resize(r.corr.own, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_NEAREST) == 0] = 0
             img[m > 0] = img[m > 0] // 2 + np.array([0, 115, 127], np.uint8)
         o = r.corr_out
         if o is not None and len(o.path) > 1:

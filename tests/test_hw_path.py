@@ -21,7 +21,7 @@ def test_real_pipeline_with_fake_camera():
     from racer.sim.vehicle import SimVehicle
     from racer.sim.world import make_track
 
-    cfg = load_config(None, "safe", ["lane.mode=poly", "perception.enabled=true", "camera.y_from_rear_axle_cm=22", "camera.x_offset_cm=0"])
+    cfg = load_config(None, "safe", ["lane.mode=poly", "perception.enabled=true", "camera.y_from_rear_axle_cm=22", "camera.x_offset_cm=0", "camera.pitch_deg=18", "camera.ignore_boxes=[]"])
     tr = make_track("stopline_straight", cfg["lane"]["lane_width_cm"], objects=False)
     veh = SimVehicle(cfg, tr, s0=60.0)
     simcam = SimCamera(cfg, tr, veh)
@@ -77,7 +77,7 @@ def test_mock_mode_runs_without_arduino():
     from racer.sim.vehicle import SimVehicle
     from racer.sim.world import make_track
 
-    cfg = load_config(None, "safe", ["lane.mode=poly", "perception.enabled=true", "camera.y_from_rear_axle_cm=22", "camera.x_offset_cm=0"])
+    cfg = load_config(None, "safe", ["lane.mode=poly", "perception.enabled=true", "camera.y_from_rear_axle_cm=22", "camera.x_offset_cm=0", "camera.pitch_deg=18", "camera.ignore_boxes=[]"])
     tr = make_track("stopline_straight", cfg["lane"]["lane_width_cm"], objects=False)
     veh = SimVehicle(cfg, tr, s0=60.0)
     simcam = SimCamera(cfg, tr, veh)

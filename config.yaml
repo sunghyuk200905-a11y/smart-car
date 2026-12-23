@@ -31,9 +31,11 @@ camera:
   # 해석적 버드아이뷰용 카메라 모델 (calibrate_birdseye.py 결과가 있으면 그쪽을 사용)
   hfov_deg: 66.0
   height_cm: 25.0
-  pitch_deg: 18.0             # 아래로 기운 각. 단일 카메라라 차선(아래)과 표지판·신호등(위)의 절충값
+  pitch_deg: 13.0             # 아래로 기운 각. 출발 전에 자동으로 맞추고(auto_tilt), 못 맞추면 이 값을 쓴다
   y_from_rear_axle_cm: 8.0    # 원점(앞뒤 바퀴 가운데) → 카메라, 앞쪽 거리 (영상으로 어림. 자로 재서 고칠 것)
   x_offset_cm: 5.0            # 차 가운데 줄 → 카메라, 오른쪽이 + (영상으로 어림)
+  # 카메라에 늘 걸려 보이는 내 차 부품 (화면 비율 x0, y0, x1, y1). 그 안의 파란색은 테이프로 보지 않는다
+  ignore_boxes: [[0.0, 0.68, 0.18, 1.0]]     # 왼쪽 아래 초음파 센서
   roll_deg: 0.0               # 카메라 옆 기울기. corridor.auto_tilt 가 출발 전에 맞춤
   yaw_deg: 0.0                # 카메라가 오른쪽을 보면 +
   homography_file: null       # 예: calib/homography.npy (ground cm -> lores px)

@@ -37,7 +37,7 @@ def test_chroma_from_padded_yuv420():
     assert m[:, 52:68].all() and not m[:, :48].any() and not m[:, 72:].any()
 
 
-@pytest.mark.parametrize("real,configured", [(13, 18), (38, 18)])
+@pytest.mark.parametrize("real,configured", [(34, 13), (42, 13)])
 def test_lab_track_full_pipeline(real, configured):
     from racer.lane.birdseye import ground_to_image_h
     from racer.pipeline import Racer
@@ -69,4 +69,4 @@ def test_stops_without_tape():
     r.cam.world[:] = r.cam.floor
     t0 = time.monotonic()
     r.run(stop_when=lambda rr: time.monotonic() - t0 > 2.0)
-    assert r.vehicle.progress < 9 and r.last_why == "lost"
+    assert r.vehicle.progress < 9 and r.last_why == "no_tilt"      # 줄이 안 보이면 출발 자체를 하지 않는다
