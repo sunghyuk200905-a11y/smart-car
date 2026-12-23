@@ -65,7 +65,7 @@ const uint32_t PERIOD_US = 10000;     // 100Hz
 const uint16_t FAILSAFE_MS = 250;
 // 모터 모델: V = KV*v + KS*sign(v)  (피드포워드).  tools/calibrate_drive.py speed/fit 으로 측정
 float KV = 0.0090f;    // V per mm/s    (TT 기어모터 + 65mm 바퀴 기준 초기값 — 실측 필요)
-float KS = 1.2f;       // 정지마찰 보상 V
+float KS = 4.5f;       // 정지마찰 보상 V (2026-12-23 실차: 43% 출력은 윙 소리만, 78% 에서 회전 → 저속에서도 약 75% 가 나오게)
 float KP = 0.004f, KI = 0.02f;        // 엔코더 폐루프 이득
 const float V_MAX_OUT = 8.0f;         // 모터 최대 인가 전압
 const float BRAKE_V = 3.0f;           // 감속 시 역전압 제동 한계 (V)
