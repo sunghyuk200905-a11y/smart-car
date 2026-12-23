@@ -32,7 +32,10 @@ camera:
   hfov_deg: 66.0
   height_cm: 25.0
   pitch_deg: 18.0             # 아래로 기운 각. 단일 카메라라 차선(아래)과 표지판·신호등(위)의 절충값
-  y_from_rear_axle_cm: 22.0   # 카메라의 뒷축 기준 전방 위치
+  y_from_rear_axle_cm: 8.0    # 원점(앞뒤 바퀴 가운데) → 카메라, 앞쪽 거리 (영상으로 어림. 자로 재서 고칠 것)
+  x_offset_cm: 5.0            # 차 가운데 줄 → 카메라, 오른쪽이 + (영상으로 어림)
+  roll_deg: 0.0               # 카메라 옆 기울기. corridor.auto_tilt 가 출발 전에 맞춤
+  yaw_deg: 0.0                # 카메라가 오른쪽을 보면 +
   homography_file: null       # 예: calib/homography.npy (ground cm -> lores px)
   imx500_model: /usr/share/imx500-models/imx500_network_ssd_mobilenetv2_fpnlite_320x320_pp.rpk
 
@@ -57,6 +60,19 @@ lane:
     r: [1.0, 2.0, 5.0]          # 측정 노이즈 cm^2 (신뢰도로 스케일됨)
     gate_chi2: 20.0             # 마할라노비스 게이트 (3자유도, 이상치 거부)
     reset_after_rejects: 4
+  mode: corridor                # corridor = 파란 테이프 두 줄 사이 길만 따라감 (racer/corridor.py) | poly = 예전 곡선 피팅
+  corridor:
+    blue_min: 18                # 색차 U-V 가 이보다 크면 파란 테이프 (골판지 약 -15, 파란 테이프 약 +60)
+    speed: 25.0                 # 직선 속도 (cm/s)
+    slow_speed: 18.0            # 꺾이는 곳 앞
+    lookahead_cm: 20.0          # 길 위에서 이만큼 앞을 향해 간다
+    pivot_on_deg: 40.0          # 방향 차이가 이보다 크면 제자리 회전 시작
+    pivot_off_deg: 12.0
+    pivot_dps: 80.0
+    max_blind_cm: 60.0          # 테이프가 화면에 하나도 없을 때 기억한 지도만으로 갈 수 있는 한도, 넘으면 정지
+    min_path_cm: 12.0           # 갈 길이 이보다 짧으면 정지
+    start_free_cm: 45.0         # 출발 때 카메라에 안 보이는 차 앞 이 거리까지는 비었다고 본다
+    auto_tilt: true             # 출발 전 대기 중에 두 줄을 보고 카메라 기울기를 스스로 맞춤 (직선에 놓을 것)
   corner:                       # 직각 커브 (racer/corner.py). differential 전용
     enabled: true
     wall_fill: 0.8              # 앞을 막은 테이프가 통로 폭을 이만큼 채워야 벽으로 인정
@@ -82,7 +98,7 @@ lane:
     correction_table: [[40, 40], [80, 80], [120, 120]]
 
 perception:
-  enabled: true
+  enabled: false                # 사람·표지판·신호등 인식. 차선에 집중하려고 끔 (2026-12-23)
   score_threshold: 0.45
   # ---- 검출 모델 ----
   # 기본값 = 기본 COCO 모델 (person / stop sign / traffic light 만. 신호등 색은 HSV 로 판정)

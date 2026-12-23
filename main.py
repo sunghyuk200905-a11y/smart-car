@@ -24,7 +24,7 @@ def main():
     ap.add_argument("--config", default=None)
     ap.add_argument("--profile", action="store_true", help="단계별 처리시간 1초마다 출력")
     ap.add_argument("--sim", action="store_true", help="시뮬레이터로 실행")
-    ap.add_argument("--track", default="oval", help="시뮬레이터 트랙 (oval | corners | stopline_straight)")
+    ap.add_argument("--track", default="oval", help="시뮬레이터 트랙 (oval | corners | lab | stopline_straight)")
     ap.add_argument("--scenario", default=None, help="(stopline_straight) red_light | stop_sign | person")
     ap.add_argument("--no-objects", action="store_true", help="시뮬레이터 객체(신호등/사람/표지판) 끄기")
     ap.add_argument("--duration", type=float, default=None, help="초")

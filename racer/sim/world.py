@@ -144,6 +144,11 @@ def make_track(name="oval", lane_width=45.0, objects=True, scenario=None):
     if name == "corners":                               # 90도로 꺾이는 길 (오른쪽·왼쪽 섞음, 닫힌 길)
         V = np.array([[60, 60], [460, 60], [460, 260], [660, 260], [660, 480], [60, 480]], float) + 40
         return _corner_track(V, lane_width)
+    if name == "lab":                                   # 실험실 트랙 (2026-12-23 영상): 짧은 꺾임 + 유턴에 가까운 꺾임
+        V = np.array([[0, 0], [70, 0], [70, 50], [120, 50], [120, -20], [175, 38], [205, 38], [205, -30]], float)
+        V = V @ np.array([[0.0, -1.0], [1.0, 0.0]])       # 위로 출발
+        V = V - V.min(0) + 45
+        return _open_corner_track(V, lane_width)
     raise ValueError(name)
 
 
@@ -166,6 +171,29 @@ def _corner_track(V, w):
         lines.append(np.array(q))
     size = tuple(int(x) for x in V.max(0) + 100)
     return Track(np.array(pts), np.array(hs), np.zeros(len(pts)), float(len(pts)), w, True, size_cm=size, lines=lines)
+
+
+def _open_corner_track(V, w):
+    """임의 각도로 꺾이는 열린 길. 바깥·안쪽 선은 두 평행선의 교점으로 잇는다."""
+    E = np.diff(V, axis=0)
+    ln = np.hypot(E[:, 0], E[:, 1])
+    U = E / ln[:, None]
+    N = np.stack([-U[:, 1], U[:, 0]], 1)
+    pts, hs = [], []
+    for i in range(len(U)):
+        for k in range(int(ln[i])):
+            pts.append(V[i] + k * U[i]); hs.append(math.atan2(U[i][1], U[i][0]))
+    lines = []
+    for side in (-1, 1):
+        h = side * 0.5 * w
+        q = [V[0] - 25 * U[0] + h * N[0]]
+        for i in range(1, len(U)):
+            b = N[i - 1] + N[i]
+            q.append(V[i] + h * b * 2 / (b @ b))
+        q.append(V[-1] + h * N[-1])
+        lines.append(np.array(q))
+    size = tuple(int(x) for x in np.vstack(lines + [V]).max(0) + 45)
+    return Track(np.array(pts), np.array(hs), np.zeros(len(pts)), float(len(pts)), w, False, size_cm=size, lines=lines)
 
 
 def render_world(track: Track, px_per_cm: float, tape_cm=2.5) -> np.ndarray:

@@ -32,6 +32,7 @@ class MappedArray:
 
 
 class Picamera2:
+    uv = None
     render = None          # 테스트가 주입: fn(y_out)
     detections = None      # 테스트가 주입: fn() -> (boxes_yx_norm, scores, classes)
 
@@ -70,6 +71,10 @@ class Picamera2:
         y = np.zeros((h, w), np.uint8)
         Picamera2.render(y)
         yuv[:h, :w] = y
+        if Picamera2.uv is not None:
+            for k, pl in enumerate(Picamera2.uv):    # U, V 평면 (줄 간격 stride/2)
+                a = h + k * h // 4
+                yuv[a:a + h // 4].reshape(h // 2, stride // 2)[:, :w // 2] = pl
         mw, mh = self.cfg["main"]["size"]
         main = np.zeros((mh, mw, 4), np.uint8)       # 실제 RGB888 도 4바이트 정렬될 수 있음
         main[:, :, :3] = 40

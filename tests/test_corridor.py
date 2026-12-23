@@ -1,0 +1,72 @@
+"""파란 테이프 통로 주행: 색 추출, 카메라 각도 자동 보정, 실험실 트랙 완주(전체 파이프라인)."""
+import os
+import sys
+import time
+
+import cv2
+import numpy as np
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+
+from racer.config import load_config  # noqa: E402
+
+
+def test_chroma_from_padded_yuv420():
+    import fake_picamera2
+    cam_cls = fake_picamera2.install()
+    from racer.camera import PiCamera
+    bgr = np.full((240, 320, 3), (150, 180, 200), np.uint8)     # 골판지
+    bgr[:, 100:140] = (140, 65, 35)                            # 파란 테이프
+    bgr[:, 200:230] = (40, 40, 40)                             # 검은 이음새·그림자
+    i420 = cv2.cvtColor(bgr, cv2.COLOR_BGR2YUV_I420)
+    cam_cls.render = lambda y: y.__setitem__(slice(None), i420[:240])
+    cam_cls.uv = (i420[240:300].reshape(120, 160), i420[300:].reshape(120, 160))
+    try:
+        cfg = load_config(None, "safe")
+        assert not cfg["perception"]["enabled"]
+        cam = PiCamera(cfg)
+        assert cam.imx500 is None                              # 사람 인식 모델을 아예 올리지 않는다
+        cam.want_chroma = True
+        cam.start()
+        m = cam.capture().c > 128 + cfg["lane"]["corridor"]["blue_min"]
+    finally:
+        cam_cls.uv = None
+    assert m[:, 52:68].all() and not m[:, :48].any() and not m[:, 72:].any()
+
+
+@pytest.mark.parametrize("real,configured", [(13, 18), (38, 18)])
+def test_lab_track_full_pipeline(real, configured):
+    from racer.lane.birdseye import ground_to_image_h
+    from racer.pipeline import Racer
+    cfg = load_config(None, "safe", [f"camera.pitch_deg={real}"])
+    r = Racer(cfg, sim=True, track="lab", log=False, quiet=True, sim_start={"s0": 8.0})
+    cfg["camera"]["pitch_deg"] = configured                    # 설정이 실제와 달라도 출발 전에 맞춰야 한다
+    r.corr.set_homography(ground_to_image_h(cfg["camera"], r.lores))
+    t0 = time.monotonic()
+    r.hold_until = t0 + 2.0
+    goal = r.track.pts[-28]
+    moved = []
+
+    def done(rr):
+        el = time.monotonic() - t0
+        if el < 1.9:
+            moved.append(rr.vehicle.v)
+        return np.hypot(*(rr.vehicle.pose()[0] - goal)) < 11 or el > 45
+    r.run(stop_when=done)
+    assert max(moved) == 0                                     # 대기 중에는 움직이지 않는다
+    assert abs(r.tilt[0] - real) < 1.5
+    assert np.hypot(*(r.vehicle.pose()[0] - goal)) < 13         # 끝까지 감
+    assert r.vehicle.off_track == 0
+
+
+def test_stops_without_tape():
+    from racer.pipeline import Racer
+    cfg = load_config(None, "safe")
+    r = Racer(cfg, sim=True, track="lab", log=False, quiet=True, sim_start={"s0": 8.0})
+    r.cam.world[:] = r.cam.floor
+    t0 = time.monotonic()
+    r.run(stop_when=lambda rr: time.monotonic() - t0 > 2.0)
+    assert r.vehicle.progress < 9 and r.last_why == "lost"

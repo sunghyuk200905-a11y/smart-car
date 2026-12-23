@@ -20,6 +20,7 @@ class Frame:
     seq: int
     t: float                 # 캡처(노출) 시각, time.monotonic() 기준 초
     y: np.ndarray            # lores Y 평면 (링버퍼 소유, 다음 몇 프레임 동안 유효)
+    c: np.ndarray | None = None  # 색차 U-V+128 (절반 크기). 파란 테이프 검출용
     meta: dict | None = None # IMX500 메타데이터 (추론 출력 포함 시)
 
 
@@ -65,6 +66,9 @@ class PiCamera:
         w, h = self.size
         # 링버퍼: 소비자(차선·로거)가 처리하는 동안 덮어쓰이지 않도록 4개 순환
         self._bufs = [np.zeros((h, w), np.uint8) for _ in range(4)]
+        self._cbufs = [np.zeros((h // 2, w // 2), np.uint8) for _ in range(4)]
+        self._u16 = np.zeros((h // 2, w // 2), np.int16)
+        self.want_chroma = False      # 파란 테이프 모드(corridor)일 때 True
         self._bi = 0
         self._main = np.zeros((self.main_size[1], self.main_size[0], 3), np.uint8)
         self._main_lock = threading.Lock()
@@ -95,10 +99,20 @@ class PiCamera:
             meta = req.get_metadata()
             w, h = self.size
             buf = self._bufs[self._bi]
+            chroma = self._cbufs[self._bi] if self.want_chroma else None
             self._bi = (self._bi + 1) % len(self._bufs)
             # 매핑 뷰에서 Y 평면만 한 번 복사 (make_array 는 YUV 전체를 복사하므로 피함)
             with self.MappedArray(req, "lores") as m:
                 np.copyto(buf, m.array[:h, :w])
+                if chroma is not None:          # I420: Y 아래에 U, V 가 (줄 간격 stride/2) 이어진다
+                    a = m.array
+                    st = a.shape[1]
+                    u = a[h:h + h // 4].reshape(h // 2, st // 2)[:, :w // 2]
+                    v = a[h + h // 4:h + h // 2].reshape(h // 2, st // 2)[:, :w // 2]
+                    np.subtract(u, v, out=self._u16, dtype=np.int16, casting="unsafe")
+                    self._u16 += 128
+                    np.clip(self._u16, 0, 255, out=self._u16)
+                    np.copyto(chroma, self._u16, casting="unsafe")
             if self.want_color:
                 with self.MappedArray(req, "main") as m, self._main_lock:
                     np.copyto(self._main, m.array[:, :, :3])
@@ -109,7 +123,7 @@ class PiCamera:
         t = ts / 1e9 if ts else time.monotonic()
         self.seq += 1
         has_inf = meta.get("CnnOutputTensor") is not None
-        return Frame(seq=self.seq, t=t, y=buf, meta=meta if has_inf else None)
+        return Frame(seq=self.seq, t=t, y=buf, c=chroma, meta=meta if has_inf else None)
 
     def color_crop(self, box):
         """box=(x,y,w,h) main 좌표 → BGR crop 복사본 (최근 main 프레임)."""

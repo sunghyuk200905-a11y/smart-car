@@ -93,7 +93,12 @@ class SimCamera:
         if self.sensor_latency:
             time.sleep(self.sensor_latency)
         self.seq += 1
-        return Frame(seq=self.seq, t=t_exp, y=buf, meta=None)
+        # 테이프(어두움/밝음) → 파란 색차로 흉내
+        d = 150 - buf.astype(np.int16) if self.floor > 140 else buf.astype(np.int16) - 150
+        d[: self.sky_rows] = -20
+        c = cv2.resize(np.clip(128 + 0.6 * d, 0, 255).astype(np.uint8), (self.size[0] // 2, self.size[1] // 2),
+                       interpolation=cv2.INTER_AREA)
+        return Frame(seq=self.seq, t=t_exp, y=buf, c=c, meta=None)
 
     def color_crop(self, box):
         return None

@@ -20,20 +20,32 @@ def intrinsics(size, hfov_deg):
     return np.array([[fx, 0, w / 2], [0, fx, h / 2], [0, 0, 1]], np.float64)
 
 
-def camera_axes(pitch_deg):
+def camera_axes(pitch_deg, roll_deg=0.0, yaw_deg=0.0):
     """차량좌표(x 오른쪽, y 전방, z 위)에서의 카메라 축 (x_c 오른쪽, y_c 이미지 아래, z_c 광축)."""
     t = math.radians(pitch_deg)
     xc = np.array([1.0, 0.0, 0.0])
     zc = np.array([0.0, math.cos(t), -math.sin(t)])
     yc = np.cross(zc, xc)
-    return np.stack([xc, yc, zc])  # 3x3, 행 = 축
+    if roll_deg:                       # +: 화면이 시계 방향으로 기운 카메라
+        a = math.radians(roll_deg)
+        xc, yc = xc * math.cos(a) + yc * math.sin(a), yc * math.cos(a) - xc * math.sin(a)
+    R = np.stack([xc, yc, zc])
+    if yaw_deg:                        # +: 오른쪽을 보는 카메라
+        a = math.radians(yaw_deg)
+        c, s = math.cos(a), math.sin(a)
+        R = R @ np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    return R  # 3x3, 행 = 축
+
+
+def cam_pose(cam):
+    return (camera_axes(cam["pitch_deg"], float(cam.get("roll_deg", 0.0)), float(cam.get("yaw_deg", 0.0))),
+            np.array([float(cam.get("x_offset_cm", 0.0)), cam["y_from_rear_axle_cm"], cam["height_cm"]]))
 
 
 def ground_to_image_h(cam, size) -> np.ndarray:
     """지면(z=0) 점 (x,y cm) → 이미지 픽셀 호모그래피 H (3x3)."""
     K = intrinsics(size, cam["hfov_deg"])
-    R = camera_axes(cam["pitch_deg"])
-    C = np.array([0.0, cam["y_from_rear_axle_cm"], cam["height_cm"]])
+    R, C = cam_pose(cam)
     # p_cam = R (P - C), P=(x,y,0) → 선형: R[:, :2] @ [x,y] - R @ C
     M = np.column_stack([R[:, 0], R[:, 1], -R @ C])
     H = K @ M
@@ -43,8 +55,7 @@ def ground_to_image_h(cam, size) -> np.ndarray:
 def project_points(cam, size, pts_xyz: np.ndarray) -> np.ndarray:
     """차량좌표 3D 점들(N,3) → 이미지 픽셀 (N,2). 카메라 뒤쪽 점은 NaN."""
     K = intrinsics(size, cam["hfov_deg"])
-    R = camera_axes(cam["pitch_deg"])
-    C = np.array([0.0, cam["y_from_rear_axle_cm"], cam["height_cm"]])
+    R, C = cam_pose(cam)
     pc = (pts_xyz - C) @ R.T
     out = np.full((len(pts_xyz), 2), np.nan)
     ok = pc[:, 2] > 1e-3

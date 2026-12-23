@@ -192,9 +192,12 @@ def bench_pipeline(cfg, seconds, hw=False, no_motor=False):
 
 
 # ---------------------------------------------------------------- 3. stop accuracy (sim)
+LEGACY = [("lane.mode", "poly"), ("perception.enabled", True), ("camera.y_from_rear_axle_cm", 22.0), ("camera.x_offset_cm", 0.0)]
+
+
 def bench_stop(cfg, scenario, v_max):
     """직선 트랙 폐루프: 목표 대비 앞범퍼 정지 위치 오차(cm). +면 지나침."""
-    c = load_config(None, "race", [("control.speed.v_max", v_max)])
+    c = load_config(None, "race", [("control.speed.v_max", v_max)] + LEGACY)
     r = Racer(c, sim=True, log=False, track="stopline_straight", scenario=scenario, sim_start={"s0": 60.0}, quiet=True)
     bumper = c["vehicle"]["rear_axle_to_front_bumper_cm"]
     line = r.track.stoplines[0]
@@ -271,7 +274,7 @@ def main():
                 print(f"  {i}...", flush=True)
                 time.sleep(1)
     tune_opencv()
-    cfg = load_config(None, a.mode)
+    cfg = load_config(None, a.mode, None if a.hw else LEGACY)      # 시뮬 벤치마크는 예전 큰 트랙·인식 포함 경로를 잰다
     secs = a.seconds or (10.0 if a.quick else 25.0)
     rep = {"platform": f"{platform.machine()} {platform.processor() or ''} {platform.python_version()}",
            "mode": a.mode, "hw": a.hw, "time": time.strftime("%Y-%m-%d %H:%M:%S")}

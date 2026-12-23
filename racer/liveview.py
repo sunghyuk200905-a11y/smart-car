@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from .config import ROOT
-from .lane.birdseye import load_homography
+from .lane.birdseye import ground_to_image_h, load_homography
 from .lane.detector import poly_eval
 
 PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -20,7 +20,7 @@ PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewp
 img{display:block;margin:12px auto 0;width:min(96vw,860px);background:#000;aspect-ratio:4/3}#s{min-height:27px;margin:12px}
 button{font:inherit;font-weight:700;background:#c62828;color:#fff;border:0;border-radius:8px;padding:14px 56px;min-height:52px;cursor:pointer}
 p{color:#aab3c0;font-size:15px}</style><img id="v" alt="차 카메라 화면"><div id="s" role="status">연결 중</div><button id="b">정지</button>
-<p>파랑: 왼쪽 차선, 빨강: 오른쪽 차선, 초록: 가려는 길, 노란 네모: 알아본 것. 스페이스바로도 정지</p><script>
+<p>노랑: 알아본 테이프, 초록: 가려는 길, 빨간 점: 지금 향하는 곳. 스페이스바로도 정지</p><script>
 const s=document.getElementById('s'),v=document.getElementById('v');let ok=false;
 const stop=()=>fetch('/stop',{method:'POST',headers:{'X-Panel':'1'}});document.getElementById('b').onclick=stop;
 addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();stop()}});
@@ -45,9 +45,22 @@ class LiveView:
 
     def text(self):
         if self.t_go and time.monotonic() < self.t_go:
-            return f"{self.t_go - time.monotonic():.0f}초 뒤 출발! 손 떼고 비켜줘"
+            s = f"{self.t_go - time.monotonic():.0f}초 뒤 출발! 손 떼고 비켜줘"
+            if self.r.corr is not None and self.r.corr_out is not None:
+                o = self.r.corr_out
+                s += (f" · 길 {o.length:.0f}cm 보임" if o.length > 12 else " · 아직 길이 안 보여")
+                s += f" · 카메라 각도 {self.r.tilt[0]:.0f}도" if self.r.tilt else " · 카메라 각도 못 맞춤"
+            return s
         if self.stop_ev.is_set():
             return "정지했어"
+        if self.r.corr is not None:
+            why = getattr(self.r, "last_why", None)
+            o = self.r.corr_out
+            if why is None or o is None:
+                return "카메라 준비 중"
+            return {"drive": f"길 따라 달리는 중 {self.r.v_plan:.0f}cm/s", "pivot": "제자리에서 도는 중",
+                    "end": "갈 길이 안 보여서 멈춤", "lost": "파란 테이프가 안 보여서 멈춤",
+                    "hw_stop": "아두이노 연결 이상으로 멈춤"}.get(why, "준비 중")
         beh = getattr(self.r, "last_beh", None)
         if beh is None:
             return "카메라 준비 중"
@@ -74,6 +87,8 @@ class LiveView:
             if fr is None:
                 return None
             img = cv2.resize(cv2.cvtColor(fr.y, cv2.COLOR_GRAY2BGR), tuple(r.cfg["camera"]["main_size"]))
+        if r.corr is not None:
+            return self._draw_corridor(img)
         _, st = r.state_slot.peek()
         if st is not None and st.valid:
             be = r.lane.det.be
@@ -89,6 +104,29 @@ class LiveView:
             x, y, w, h = (int(q) for q in t.box)
             cv2.rectangle(img, (x, y), (x + w, y + h), (0, 230, 255), 2)
             cv2.putText(img, f"{t.cls} {t.score:.2f}", (x + 3, max(16, y + 18)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 230, 255), 2)
+        return img
+
+    def _draw_corridor(self, img):
+        """파란 테이프로 인식한 곳 = 노랑, 가려는 길 = 초록, 향하는 점 = 빨강."""
+        r = self.r
+        _, fr = r.frame_slot.peek()
+        if fr is not None and fr.c is not None:
+            m = cv2.resize((fr.c > 128 + r.corr.thr).astype(np.uint8), (img.shape[1], img.shape[0]),
+                           interpolation=cv2.INTER_NEAREST)
+            img[m > 0] = img[m > 0] // 2 + np.array([0, 115, 127], np.uint8)
+        o = r.corr_out
+        if o is not None and len(o.path) > 1:
+            H = ground_to_image_h(r.cfg["camera"], r.lores)
+            q = np.vstack([o.path[o.path[:, 1] > r.cfg["camera"]["y_from_rear_axle_cm"] + 4], [o.target]])
+            p = np.column_stack([q, np.ones(len(q))]) @ H.T
+            ok = p[:, 2] * np.sign(H[2] @ np.array([0, 60, 1.0])) > 1e-6
+            uv = p[:, :2] / np.where(np.abs(p[:, 2:3]) < 1e-9, 1e-9, p[:, 2:3]) * self.scale
+            a = uv[:-1][ok[:-1]]
+            a = a[(np.abs(a) < 5000).all(1)]
+            if len(a) > 1:
+                cv2.polylines(img, [a.astype(np.int32)], False, (0, 220, 0), 6, cv2.LINE_AA)
+            if ok[-1] and (np.abs(uv[-1]) < 5000).all():
+                cv2.circle(img, (int(uv[-1][0]), int(uv[-1][1])), 9, (0, 0, 255), -1, cv2.LINE_AA)
         return img
 
     def _loop(self):

@@ -138,6 +138,17 @@ class Racer:
         self.frame_slot = LatestSlot()
         self.state_slot = LatestSlot()
         self.infer_slot = self.simdet.slot if (sim and self.simdet) else LatestSlot()
+        # 파란 테이프 통로 주행 (lane.mode: corridor)
+        self.corr = self.corr_drv = None
+        self.tilt = None                         # (pitch, roll, 오차) 자동 보정 결과
+        self.corr_out = None
+        if self.diff and cfg["lane"].get("mode", "poly") == "corridor":
+            from .corridor import CorridorDriver, CorridorTracker
+            self.corr = CorridorTracker(cfg, H, self.lores)
+            self.corr_drv = CorridorDriver(cfg)
+            self.corner = self.corner_det = None
+            self.cam.want_chroma = True
+        self._motion = deque([(0.0, 0.0, 0.0)], maxlen=200)   # (t, 누적 이동 cm, 누적 회전 rad) 명령 기준
         self.steer_deg = 0.0
         self.v_plan = 0.0
         self._run = False
@@ -223,6 +234,118 @@ class Racer:
             st.proc_ms = (time.perf_counter() - t0) * 1e3
             prof.add_ms("lane", st.proc_ms)
             self.state_slot.put(st)
+
+    # ---------------------------------------------------------- 파란 테이프 통로
+    def _motion_at(self, t):
+        h = list(self._motion)
+        ts = [x[0] for x in h]
+        return float(np.interp(t, ts, [x[1] for x in h])), float(np.interp(t, ts, [x[2] for x in h]))
+
+    def _fit_tilt(self, blue):
+        from .corridor import fit_camera_tilt
+        from .lane.birdseye import ground_to_image_h
+        cam = self.cfg["camera"]
+        if cam.get("homography_file"):
+            return
+        r = fit_camera_tilt(blue, cam, self.lores, self.corr.w, self.corr.thr)
+        if r and r[2] < 1.5 and (self.tilt is None or r[2] < self.tilt[2] + 0.5):
+            self.tilt = r
+            cam["pitch_deg"], cam["roll_deg"] = r[0], r[1]
+            self.corr.set_homography(ground_to_image_h(cam, self.lores))
+            if self.logger:
+                self.logger.event(time.monotonic(), f"tilt pitch={r[0]:.1f} roll={r[1]:.1f} err={r[2]:.2f}")
+
+    def _corridor_lane_loop(self):
+        last, prev, t_fit, moving = 0, None, -1e9, False
+        auto = bool(self.cfg["lane"]["corridor"].get("auto_tilt", True))
+        while self._run:
+            seq, fr = self.frame_slot.get(last, 0.5)
+            if fr is None or fr.c is None:
+                continue
+            if last and seq - last > 1:
+                self.prof.count("frames_skipped", seq - last - 1)
+            last = seq
+            waiting = time.monotonic() < self.hold_until
+            if not moving:                      # 대기 중: 차를 옮겨 놓을 수 있으므로 지도를 매번 새로 시작
+                if auto and (time.monotonic() - t_fit > 3.0 if waiting else self.tilt is None and t_fit < 0):
+                    self._fit_tilt(fr.c.copy())
+                    t_fit = time.monotonic()
+                self.corr.reset()
+                prev = None
+                moving = not waiting
+            t0 = time.perf_counter()
+            cur = self._motion_at(fr.t)
+            ds, dth = (0.0, 0.0) if prev is None else (cur[0] - prev[0], cur[1] - prev[1])
+            prev = cur
+            out = self.corr.process(fr.c, fr.t, ds, dth, fr.seq)
+            out.proc_ms = (time.perf_counter() - t0) * 1e3
+            self.prof.add_ms("lane", out.proc_ms)
+            self.corr_out = out
+            self.state_slot.put(out)
+
+    def _corridor_control_loop(self):
+        """길 → 바퀴 명령. 사람·표지판·신호등 판단 없음. 정지 조건: 길 없음, 하드웨어 이상, 정지 버튼."""
+        period = 1.0 / float(self.cfg["control"]["min_hz"])
+        last_seq, out = 0, None
+        t_prev = time.monotonic()
+        v = ve = we = odo = rot = 0.0
+        why_prev = None
+        while self._run:
+            seq, new = self.state_slot.get(last_seq, period)
+            t_wake = time.perf_counter()
+            now = time.monotonic()
+            dt = min(0.1, now - t_prev)
+            t_prev = now
+            fresh = new is not None
+            if fresh:
+                last_seq, out = seq, new
+            vt, d, w = self.corr_drv.step(out, now)
+            hw_stop = self._check_hardware(now)
+            holding = now < self.hold_until
+            if hw_stop or holding:
+                vt = d = w = 0.0
+                self.corr_drv.pivoting = False
+            if vt > v:                           # 출발만 부드럽게, 감속은 바로
+                nv = min(vt, max(v + 120.0 * dt, 10.0))
+                d, w = d * nv / vt, w * nv / vt
+                v = nv
+            else:
+                v = vt
+            off = self.no_motor or hw_stop or holding
+            us = int(round(d * 10))
+            self.serial.send(Command(out.t if out else now, us, v, 0.0, fresh=fresh, flags=0 if off else F_ENABLE))
+            # 명령대로 움직였다고 볼 때의 이동·회전 (모터 반응 0.12s). 실제 비율은 지도가 보정
+            a = min(1.0, dt / 0.12)
+            ve += ((0.0 if off else v) - ve) * a
+            we += ((0.0 if off else w) - we) * a
+            odo += ve * dt
+            rot += we * dt
+            self._motion.append((now, odo, rot))
+            self.v_plan = v
+            self.last_why = why = "hold" if holding else "hw_stop" if hw_stop else self.corr_drv.why
+            ctl_ms = (time.perf_counter() - t_wake) * 1e3
+            self.prof.add_ms("control", ctl_ms)
+            self.control_ticks += 1
+            self._ctl_times.append(now)
+            if self.logger:
+                if why != why_prev:
+                    self.logger.event(now, f"drive:{why}" + (f" path={out.length:.0f}cm" if out else ""))
+                o = out
+                row = {"t": now, "frame_seq": o.seq if o else 0, "fresh": int(fresh), "lane_mode": why,
+                       "lane_valid": int(bool(o and o.seen)), "lat_err": o.target[0] if o else 0.0,
+                       "head_err": math.degrees(math.atan2(*o.target)) if o else 0.0, "curv": 0.0,
+                       "quality": 0.0, "n_left": o.n_tape if o else 0, "n_right": round(o.length) if o else 0,
+                       "stopline": float("nan"), "steer_deg": math.degrees(w), "steer_us": us, "v_plan": v,
+                       "v_cmd": v, "v_meas": self.serial.odom.latest()[2], "odom": odo,
+                       "batt": self.serial.status.get("batt", 0.0), "behavior": why,
+                       "lookahead": self.corr.k_go, "kmax": self.corr.k_turn,
+                       "lat_lane_ms": getattr(o, "proc_ms", 0.0), "lat_control_ms": ctl_ms,
+                       "age_ms": (now - o.t) * 1e3 if o else 0.0}
+                if self.sim:
+                    row.update(sim_lat=getattr(self.vehicle, "lat", 0.0), sim_progress=self.vehicle.progress,
+                               lap=len(self.laps))
+                self.logger.log(row)
+            why_prev = why
 
     def _perception_loop(self):
         last = 0
@@ -436,7 +559,10 @@ class Racer:
         self.cam.start()
         self.serial.start()
         specs = [("capture", self._capture_loop), ("lane", self._lane_loop), ("control", self._control_loop)]
-        if self.perception_on:
+        if self.corr is not None:
+            specs = [("capture", self._capture_loop), ("lane", self._corridor_lane_loop),
+                     ("control", self._corridor_control_loop)]
+        if self.perception_on and self.corr is None:
             specs.append(("perception", self._perception_loop))
         for name, fn in specs:
             th = threading.Thread(target=fn, name=name, daemon=True)
