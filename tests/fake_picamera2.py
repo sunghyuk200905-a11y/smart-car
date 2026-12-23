@@ -110,4 +110,8 @@ def install():
     m.devices = d
     sys.modules["picamera2"] = m
     sys.modules["picamera2.devices"] = d
+    if "libcamera" not in sys.modules:          # camera.rotate_180 용 (Pi 밖에는 없음)
+        lc = types.ModuleType("libcamera")
+        lc.Transform = lambda **k: k
+        sys.modules["libcamera"] = lc
     return Picamera2

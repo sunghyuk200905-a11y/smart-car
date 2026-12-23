@@ -24,6 +24,11 @@ class SimCamera:
         sc = cfg["sim"]
         self.pxcm = float(sc["world_px_per_cm"])
         self.world = render_world(track, self.pxcm)
+        self.floor = FLOOR
+        if cfg["lane"]["lane_color"] == "black":      # 밝은 바닥 + 어두운 테이프
+            self.world = 270 - self.world.astype(np.int16)
+            self.world = np.clip(self.world, 0, 255).astype(np.uint8)
+            self.floor = 270 - FLOOR
         self.track = track
         self.veh = vehicle
         self.H = ground_to_image_h(c, self.size)
@@ -65,7 +70,7 @@ class SimCamera:
         A = self.world_to_image_matrix(p, th)
         cv2.warpPerspective(self.world, A, self.size, dst=out,
                             flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                            borderMode=cv2.BORDER_CONSTANT, borderValue=FLOOR)
+                            borderMode=cv2.BORDER_CONSTANT, borderValue=self.floor)
         out[: self.sky_rows] = 150
         if self.noise_std > 0:
             cv2.randn(self._noise, 0, self.noise_std)

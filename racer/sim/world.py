@@ -57,6 +57,7 @@ class Track:
     stoplines: list = field(default_factory=list)   # 진행거리 s 목록
     objects: list = field(default_factory=list)
     size_cm: tuple = (0, 0)
+    lines: list = field(default_factory=list)       # 직접 그릴 차선 폴리라인 (있으면 중심선에서 계산하지 않음)
 
     def pose_at(self, s):
         i = int(s) % len(self.pts) if self.closed else int(np.clip(s, 0, len(self.pts) - 1))
@@ -138,9 +139,33 @@ def make_track(name="oval", lane_width=45.0, objects=True, scenario=None):
             tr.objects = [SimObject("stop", s=450 + 15, lateral=side, width=12, height=12, z0=6)]
         elif scenario == "person":
             tr.objects = [SimObject("person", s=450, lateral=0.0, width=10, height=28,
-                                    appear_dist=200.0, duration=3.0, t_on=1e9)]
+                                    appear_dist=200.0, duration=9.0, t_on=1e9)]
         return tr
+    if name == "corners":                               # 90도로 꺾이는 길 (오른쪽·왼쪽 섞음, 닫힌 길)
+        V = np.array([[60, 60], [460, 60], [460, 260], [660, 260], [660, 480], [60, 480]], float) + 40
+        return _corner_track(V, lane_width)
     raise ValueError(name)
+
+
+def _corner_track(V, w):
+    n = len(V)
+    E = np.roll(V, -1, 0) - V
+    ln = np.hypot(E[:, 0], E[:, 1])
+    U = E / ln[:, None]
+    pts, hs = [], []
+    for i in range(n):
+        for k in range(int(ln[i])):
+            pts.append(V[i] + k * U[i]); hs.append(math.atan2(U[i][1], U[i][0]))
+    lines = []
+    for side in (-1, 1):
+        q = []
+        for i in range(n):
+            a, b = U[i - 1], U[i]                       # 꼭짓점 i 로 들어오는 / 나가는 방향
+            ra, rb = np.array([-a[1], a[0]]), np.array([-b[1], b[0]])
+            q.append(V[i] + side * 0.5 * w * (ra + rb))  # 직각이므로 두 법선의 합 = 꼭짓점
+        lines.append(np.array(q))
+    size = tuple(int(x) for x in V.max(0) + 100)
+    return Track(np.array(pts), np.array(hs), np.zeros(len(pts)), float(len(pts)), w, True, size_cm=size, lines=lines)
 
 
 def render_world(track: Track, px_per_cm: float, tape_cm=2.5) -> np.ndarray:
@@ -156,7 +181,7 @@ def render_world(track: Track, px_per_cm: float, tape_cm=2.5) -> np.ndarray:
     th = int(max(1, round(tape_cm * px_per_cm)))
     for side in (-1, 1):
         r = np.stack([-np.sin(track.heading), np.cos(track.heading)], 1)
-        line = track.pts + side * 0.5 * track.lane_width * r
+        line = track.lines[(side + 1) // 2] if track.lines else track.pts + side * 0.5 * track.lane_width * r
         poly = np.round(line * sc).astype(np.int32).reshape(-1, 1, 2)
         cv2.polylines(img, [poly], track.closed, TAPE, th, cv2.LINE_AA, shift=sh)
     for s in track.stoplines:

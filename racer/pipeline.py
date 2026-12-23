@@ -123,6 +123,11 @@ class Racer:
         self.planner = SpeedPlanner(c["speed"], self.lane.y_ref, cfg["lane"]["bev_y_range_cm"][1])
         self.servo = ServoCal(cfg["servo"])
         p = cfg["perception"]
+        self.corner = self.corner_det = None
+        if self.diff and cfg["lane"].get("corner", {}).get("enabled"):
+            from .corner import CornerDetector, CornerDriver
+            self.corner_det = CornerDetector(cfg, self.lane.det)
+            self.corner = CornerDriver(cfg)
         self.stopline_est = StopLineEstimator(cfg["lane"]["stopline"]["correction_table"], self.bumper)
         self.behavior = Behavior(cfg, DistanceTable(p["distance_tables"]),
                                  LightColorVerifier(p["traffic_light"]["hsv"]), self.stopline_est)
@@ -199,7 +204,19 @@ class Racer:
             odom_f = self.serial.odom.at(fr.t)
             ds = 0.0 if last_odom is None else max(0.0, odom_f - last_odom)
             last_odom = odom_f
+            turning = self.corner is not None and self.corner.turning
+            if turning:      # 제자리 회전 중에는 이전 프레임 예측이 틀리므로 매번 새로 찾는다
+                self.lane.kf.reset()
+                self.lane.det.prev_left = self.lane.det.prev_right = None
+                self.corner_det.forget()
             st = self.lane.process(fr.y, fr.t, ds, self.steer_deg, fr.seq)
+            if self.corner is not None:
+                if turning:
+                    self.corner.lane_seen(st)
+                else:
+                    line = self.corner_det.lane_line(st, ds, self.steer_deg, self.wheelbase)
+                    if line is not None:
+                        self.corner.observe(self.corner_det.detect(*line), odom_f, line)
             if st.stopline_cm == st.stopline_cm:   # not NaN
                 self.stopline_est.add(st.stopline_cm, odom_f, fr.t)
             st.proc_ms = (time.perf_counter() - t0) * 1e3
@@ -267,6 +284,8 @@ class Racer:
                 target = self.steer_deg
                 v_curve = lost_speed
             v_target = min(v_curve * beh.speed_scale, beh.v_limit)
+            if self.corner is not None and self.corner.v_max > 0:
+                v_target = min(v_target, self.corner.v_max)
             hw_stop = self._check_hardware(now)
             if hw_stop:
                 v_target = 0.0
@@ -275,6 +294,26 @@ class Racer:
                 v_cmd = beh.v_limit
                 self.planner.v = v_cmd
             self.v_plan = v_cmd
+            pivot_d = None
+            if self.corner is not None:
+                act = self.corner.step(now, dt, odom_now, v_meas)
+                if act is not None:
+                    if hw_stop:
+                        act = ("stop", 0.0)
+                    if act[0] == "limit":
+                        # 꺾인 곳의 테이프가 곡선 피팅을 흐트러뜨리므로, 커브 전 직선 차선을 기억해 그 선을 따라간다
+                        line = self.corner.line_at(odom_now, self.steer_deg, self.wheelbase)
+                        target = self.steer_ctl.compute(line, v_cmd, 0.0)
+                        v_cmd = min(act[1], beh.v_limit, max(v_cmd, act[1]))
+                    else:                # pivot / stop: 전진 0
+                        v_cmd = 0.0
+                        target = 0.0
+                        self.limiter.out = 0.0
+                        pivot_d = act[1]
+                        if beh.v_limit <= 0.0 or hw_stop:
+                            pivot_d = 0.0
+                    self.planner.v = min(self.planner.v, v_cmd)
+                    self.v_plan = v_cmd
             steer = self.limiter(target, dt)
             self.steer_deg = steer
             if self.diff:
@@ -289,6 +328,8 @@ class Racer:
                     self.planner.v = min(self.planner.v, v_cmd)
                     self.v_plan = v_cmd
                 d = -math.copysign(r, kappa) * v_cmd
+                if pivot_d is not None:
+                    d = pivot_d
                 us = int(round(d * 10))                 # mm/s
             else:
                 us = self.servo.to_us(steer)
@@ -323,6 +364,8 @@ class Racer:
                 self.logger.log(row)
                 for ev in self.behavior.pop_events():
                     self.logger.event(now, ev)
+                while self.corner is not None and self.corner.events:
+                    self.logger.event(now, self.corner.events.pop(0))
 
     # ------------------------------------------------------------------ hardware watch
     def _alert(self, now, key, msg, every=2.0):

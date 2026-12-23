@@ -40,7 +40,7 @@ lane:
   bev_size: [160, 160]          # 버드아이뷰 W,H (px). 0.5cm/px → 차선 처리 1ms 미만 목표
   bev_x_range_cm: [-60.0, 60.0]  # 급커브(R≈1m)에서도 차선이 BEV 안에 들어오도록
   bev_y_range_cm: [42.0, 122.0] # 뒷축 기준 전방 거리 (42cm 미만은 카메라 사각)
-  lane_color: white             # white | black (테이프 색)
+  lane_color: black             # white | black (테이프 색)
   adaptive_block: 25            # 적응형 이진화 블록(px, 홀수). 테이프 폭의 3~5배
   adaptive_c: -15               # 음수일수록 엄격 (주변보다 이만큼 밝아야 차선)
   n_bands: 16                   # 슬라이딩 윈도우 개수 (BEV 세로 분할)
@@ -57,6 +57,21 @@ lane:
     r: [1.0, 2.0, 5.0]          # 측정 노이즈 cm^2 (신뢰도로 스케일됨)
     gate_chi2: 20.0             # 마할라노비스 게이트 (3자유도, 이상치 거부)
     reset_after_rejects: 4
+  corner:                       # 직각 커브 (racer/corner.py). differential 전용
+    enabled: true
+    wall_fill: 0.8              # 앞을 막은 테이프가 통로 폭을 이만큼 채워야 벽으로 인정
+    confirm_frames: 3
+    max_speed: 45               # >0: 직각 커브 길에서 직선 속도 상한 (cm/s). 0 = 제한 없음
+    approach_speed: 40.0        # 커브 보고 나서 접근 속도 상한 (cm/s)
+    creep_speed: 14.0
+    decel: 80.0
+    stop_early_cm: 0.0          # 커브 중심을 지나쳐 서면 +, 못 미치면 - (실차에서 맞출 것)
+    pivot_dps: 100.0            # 제자리 회전 속도 명령 (도/초)
+    min_deg: 50.0               # 명령 기준 이만큼 돈 뒤부터 새 차선을 찾는다
+    max_deg: 180.0              # 새 차선이 안 보여도 여기서 멈춤 (미끄러지면 실제 회전은 더 적다)
+    accept_heading_deg: 6.0 
+    accept_lateral_frac: 0.35   # 새 차선 중심에서 벗어난 허용치 (차선 폭 비율)
+    settle_s: 0.25
   stopline:
     enabled: true
     min_fill: 0.55              # 차선 사이 영역에서 가로줄이 차지해야 할 비율
@@ -177,7 +192,7 @@ logging:
   record_video: false           # Y 평면 raw 저장 (replay.py 용)
 
 sim:
-  track: oval                   # oval | stopline_straight
+  track: oval                   # oval | corners | stopline_straight
   world_px_per_cm: 2.0
   noise_std: 6.0
   sensor_latency_ms: 0.0        # 실제 센서 readout 지연 모사 (0 = 소프트웨어 지연만 측정)

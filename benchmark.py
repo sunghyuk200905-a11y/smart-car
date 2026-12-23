@@ -215,7 +215,7 @@ def bench_stop(cfg, scenario, v_max):
             return state["stop_pos"] is not None
         return state["resumed"] or (state["stop_pos"] is not None and False)
 
-    r.run(duration=14.0, stop_when=watch)
+    r.run(duration=28.0, stop_when=watch)
     if state["stop_pos"] is None:
         return {"scenario": scenario, "v_max": v_max, "err_cm": float("nan"), "stopped": False}
     if scenario == "person":
