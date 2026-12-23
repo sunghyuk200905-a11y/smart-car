@@ -46,6 +46,8 @@ class LiveView:
     def text(self):
         if self.t_go and time.monotonic() < self.t_go:
             s = f"{self.t_go - time.monotonic():.0f}초 뒤 출발! 손 떼고 비켜줘"
+            if self.r.no_motor:
+                s = "카메라 맞추는 중 (바퀴 꺼짐)"
             if self.r.corr is not None and self.r.corr_out is not None:
                 o = self.r.corr_out
                 s += (f" · 길 {o.length:.0f}cm 보임" if o.length > 12 else " · 아직 길이 안 보여")
