@@ -54,6 +54,7 @@ class Racer:
         self.sim = sim
         self.mock = mock and not sim
         self.no_motor = no_motor
+        self.hold_until = 0.0            # 이 시각까지는 모터 ENABLE 을 끄고 기다린다 (화면·인식은 동작)
         V = cfg["vehicle"]
         self.diff = V.get("drive", "ackermann") == "differential"
         self.track_w = float(V.get("track_width_eff_cm", 20.0))
@@ -289,13 +290,17 @@ class Racer:
             hw_stop = self._check_hardware(now)
             if hw_stop:
                 v_target = 0.0
+            holding = now < self.hold_until
+            if holding:
+                v_target = 0.0
+                self.planner.v = 0.0
             v_cmd = self.planner.step(v_target, dt)
             if beh.v_limit < v_cmd:          # 정지 프로파일은 이미 매끄러우므로 그대로 따름
                 v_cmd = beh.v_limit
                 self.planner.v = v_cmd
             self.v_plan = v_cmd
             pivot_d = None
-            if self.corner is not None:
+            if self.corner is not None and not holding:
                 act = self.corner.step(now, dt, odom_now, v_meas)
                 if act is not None:
                     if hw_stop:
@@ -335,7 +340,7 @@ class Racer:
                 us = self.servo.to_us(steer)
             t_frame = st.t if st is not None else now
             cmd = Command(t_frame, us, v_cmd, steer, fresh=fresh,
-                          flags=0 if (self.no_motor or hw_stop) else F_ENABLE)
+                          flags=0 if (self.no_motor or hw_stop or holding) else F_ENABLE)
             self.serial.send(cmd)
             ctl_ms = (time.perf_counter() - t_wake) * 1e3
             prof.add_ms("control", ctl_ms)

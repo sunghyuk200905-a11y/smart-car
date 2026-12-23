@@ -60,13 +60,16 @@ def main():
         view.t_go = time.monotonic() + a.start_delay
         print("[racer] view: http://<Pi IP>:8080", flush=True)
     stop_when = (lambda _: view.stop_ev.is_set()) if view else None
-    if a.start_delay > 0:
+    if a.start_delay > 0 and view is not None:
+        # 화면을 켰으면 카메라는 바로 시작하고, 대기 시간 동안 모터 ENABLE 만 끈다
+        print(f"[racer] {a.start_delay:.0f}s 후 출발 (화면은 지금부터)", flush=True)
+        r.hold_until = view.t_go
+        if a.duration:
+            a.duration += a.start_delay
+    elif a.start_delay > 0:
         print(f"[racer] {a.start_delay:.0f}s 후 출발", flush=True)
         try:
-            if view is None:
-                time.sleep(a.start_delay)
-            elif view.stop_ev.wait(a.start_delay):      # 출발 전에 정지 버튼
-                return
+            time.sleep(a.start_delay)
         except KeyboardInterrupt:
             return
     from racer.comm.serial_link import LinkError
