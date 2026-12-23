@@ -44,12 +44,12 @@ lane:
   adaptive_block: 25            # 적응형 이진화 블록(px, 홀수). 테이프 폭의 3~5배
   adaptive_c: -15               # 음수일수록 엄격 (주변보다 이만큼 밝아야 차선)
   n_bands: 16                   # 슬라이딩 윈도우 개수 (BEV 세로 분할)
-  window_margin_cm: 9.0         # 초기 탐색(sliding window) 반폭
-  search_margin_cm: 5.0         # search-around-poly 반폭 (직전 결과 주변만)
+  window_margin_cm: 6.0         # 초기 탐색(sliding window) 반폭
+  search_margin_cm: 4.0         # search-around-poly 반폭 (직전 결과 주변만)
   min_band_pixels: 4            # 윈도우 유효 최소 픽셀
   min_bands: 4                  # 차선 1개 피팅 최소 윈도우 수
-  lane_width_cm: 45.0           # 좌우 차선 중심 간 거리
-  lane_width_tol_cm: 12.0
+  lane_width_cm: 22.0           # 좌우 차선 중심 간 거리
+  lane_width_tol_cm: 6.0
   hold_time_s: 0.5              # 차선 소실 시 예측값 유지 시간
   kalman:
     # 상태 = 보이는 영역 안 3개 거리(가까움/중간/멂)에서의 중심선 x (cm)
