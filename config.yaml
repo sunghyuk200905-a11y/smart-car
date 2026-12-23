@@ -63,14 +63,14 @@ lane:
     gate_chi2: 20.0             # 마할라노비스 게이트 (3자유도, 이상치 거부)
     reset_after_rejects: 4
   mode: corridor                # corridor = 파란 테이프 두 줄 사이 길만 따라감 (racer/corridor.py) | poly = 예전 곡선 피팅
-  corridor:
+  corridor:                     # 회전·lookahead 값은 실측 트랙 시뮬레이션에서 탐색 (2026-12-23). 실차 확인 뒤 speed 31, slow_speed 25 시도
     blue_min: 18                # 색차 U-V 가 이보다 크면 파란 테이프 (골판지 약 -15, 파란 테이프 약 +60)
     speed: 25.0                 # 직선 속도 (cm/s)
-    slow_speed: 18.0            # 꺾이는 곳 앞
-    lookahead_cm: 20.0          # 길 위에서 이만큼 앞을 향해 간다
-    pivot_on_deg: 40.0          # 방향 차이가 이보다 크면 제자리 회전 시작
-    pivot_off_deg: 12.0
-    pivot_dps: 80.0
+    slow_speed: 20.0            # 꺾이는 곳 앞
+    lookahead_cm: 18.0          # 길 위에서 이만큼 앞을 향해 간다
+    pivot_on_deg: 23.5          # 방향 차이가 이보다 크면 제자리 회전 시작
+    pivot_off_deg: 12.4
+    pivot_dps: 66.6
     max_blind_cm: 60.0          # 테이프가 화면에 하나도 없을 때 기억한 지도만으로 갈 수 있는 한도, 넘으면 정지
     min_path_cm: 12.0           # 갈 길이 이보다 짧으면 정지
     start_free_cm: 45.0         # 출발 때 카메라에 안 보이는 차 앞 이 거리까지는 비었다고 본다

@@ -144,11 +144,8 @@ def make_track(name="oval", lane_width=45.0, objects=True, scenario=None):
     if name == "corners":                               # 90도로 꺾이는 길 (오른쪽·왼쪽 섞음, 닫힌 길)
         V = np.array([[60, 60], [460, 60], [460, 260], [660, 260], [660, 480], [60, 480]], float) + 40
         return _corner_track(V, lane_width)
-    if name == "lab":                                   # 실험실 트랙 (2026-12-23 영상): 짧은 꺾임 + 유턴에 가까운 꺾임
-        V = np.array([[0, 0], [70, 0], [70, 50], [120, 50], [120, -20], [175, 38], [205, 38], [205, -30]], float)
-        V = V @ np.array([[0.0, -1.0], [1.0, 0.0]])       # 위로 출발
-        V = V - V.min(0) + 45
-        return _open_corner_track(V, lane_width)
+    if name == "lab":
+        return _measured_track(LAB_LEFT, LAB_RIGHT, LAB_MID)
     raise ValueError(name)
 
 
@@ -173,27 +170,31 @@ def _corner_track(V, w):
     return Track(np.array(pts), np.array(hs), np.zeros(len(pts)), float(len(pts)), w, True, size_cm=size, lines=lines)
 
 
-def _open_corner_track(V, w):
-    """임의 각도로 꺾이는 열린 길. 바깥·안쪽 선은 두 평행선의 교점으로 잇는다."""
-    E = np.diff(V, axis=0)
-    ln = np.hypot(E[:, 0], E[:, 1])
-    U = E / ln[:, None]
-    N = np.stack([-U[:, 1], U[:, 0]], 1)
+# 실험실 트랙 실측 모양 (cm, 위가 -y). 2026-12-23 영상 44장을 이어 붙여 위에서 본 모양으로 편 뒤,
+# 출발 직선 폭 22cm 로 크기를 맞췄다. 자로 잰 값이 아니라 몇 cm 오차가 있을 수 있다.
+LAB_LEFT = [(0, 0), (3.5, -63.9), (29.7, -63.5), (29.5, -82.8), (-31.7, -82.2), (-32.7, -121.9), (35.7, -157.4),
+            (36.1, -178.8), (-25.3, -178.3)]
+LAB_RIGHT = [(23.6, -1.9), (23.8, -37.3), (55.8, -37.4), (53.1, -102.9), (-11.0, -103.2), (-11.0, -105.6), (55.6, -142.0),
+             (56.0, -198.9), (-26.9, -199.1)]
+LAB_MID = [(11.9, 0), (13.6, -50.6), (42.7, -50.5), (41.3, -92.9), (-21.8, -92.7), (-22.3, -113.0), (45.7, -149.7),
+           (46.0, -188.9), (-26.0, -188.7)]
+
+
+def _measured_track(left, right, mid):
+    L, R, V = (np.array(a, float) for a in (left, right, mid))
+    for a in (L, R):                                  # 출발선 뒤로 25cm 이어 그린다
+        a[0] -= 25 * (a[1] - a[0]) / np.hypot(*(a[1] - a[0]))
+    off = 45 - np.vstack([L, R]).min(0)
+    L, R, V = L + off, R + off, V + off
     pts, hs = [], []
-    for i in range(len(U)):
-        for k in range(int(ln[i])):
-            pts.append(V[i] + k * U[i]); hs.append(math.atan2(U[i][1], U[i][0]))
-    lines = []
-    for side in (-1, 1):
-        h = side * 0.5 * w
-        q = [V[0] - 25 * U[0] + h * N[0]]
-        for i in range(1, len(U)):
-            b = N[i - 1] + N[i]
-            q.append(V[i] + h * b * 2 / (b @ b))
-        q.append(V[-1] + h * N[-1])
-        lines.append(np.array(q))
-    size = tuple(int(x) for x in np.vstack(lines + [V]).max(0) + 45)
-    return Track(np.array(pts), np.array(hs), np.zeros(len(pts)), float(len(pts)), w, False, size_cm=size, lines=lines)
+    for p, q in zip(V[:-1], V[1:]):
+        d = q - p
+        n = int(round(np.hypot(*d)))
+        pts += [p + d * k / n for k in range(n)]
+        hs += [math.atan2(d[1], d[0])] * n
+    size = tuple(int(x) for x in np.vstack([L, R]).max(0) + 45)
+    return Track(np.array(pts), np.array(hs), np.zeros(len(pts)), float(len(pts)), 22.0, False, size_cm=size,
+                 lines=[L, R])
 
 
 def render_world(track: Track, px_per_cm: float, tape_cm=2.5) -> np.ndarray:
