@@ -318,6 +318,7 @@ class Racer:
             if fresh:
                 last_seq, out = seq, new
             vt, d, w = self.corr_drv.step(out, now)
+            vt, d, w = self.corr_drv.boost(out, vt, d)
             hw_stop = self._check_hardware(now)
             holding = now < self.hold_until
             no_tilt = self.need_tilt and self.tilt is None      # 각도를 모르면 바닥 위치가 틀리므로 출발하지 않는다

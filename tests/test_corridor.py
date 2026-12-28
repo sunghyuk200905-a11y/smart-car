@@ -180,3 +180,12 @@ def test_line_cut_by_view_edge_continues():
     t[60:63, 52:110] = 1
     v = bridge_gaps(t, seen, 42, 20)
     assert v[58:65, 36:50].any(0).all()                        # 화면 밖으로 나간 줄은 곧게 이어진다고 본다
+
+
+def test_boost_only_when_wheels_are_weak():
+    from racer.corridor import CorridorDriver, CorridorOut
+    d = CorridorDriver(load_config(None, "safe"))
+    d.why = "pivot"
+    assert d.boost(CorridorOut(k_go=0.9, k_turn=0.9), 25.0, 10.0)[:2] == (25.0, 10.0)
+    v, t, _ = d.boost(CorridorOut(k_go=0.5, k_turn=0.3), 20.0, 10.0)
+    assert 37 < v < 39 and t == 20.0                           # 최대 2배

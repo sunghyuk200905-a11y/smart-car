@@ -137,6 +137,8 @@ class CorridorOut:
     blind_cm: float = 0.0        # 테이프를 못 본 채 지도만 믿고 움직인 양 (회전 1rad = 12cm 로 셈)
     pose: tuple = (0.0, 0.0, 0.0)
     n_tape: int = 0
+    k_go: float = 1.0            # 실제 움직임 / 명령 (직진, 회전). 배터리가 약하거나 바퀴가 미끄러지면 1 보다 작다
+    k_turn: float = 1.0
     target: tuple = (0.0, 0.0)   # 지금 향해 갈 점 (차량 좌표)
 
 
@@ -227,7 +229,7 @@ class CorridorTracker:
         if out.seen and self.frames > 3:
             if abs(dth) > 0.02:
                 r = (pth - th0) / dth
-                self.k_turn = min(1.6, max(0.35, self.k_turn * (1 + 0.15 * (min(2.0, max(0.0, r)) - 1))))
+                self.k_turn = min(1.6, max(0.25, self.k_turn * (1 + 0.15 * (min(2.0, max(0.0, r)) - 1))))
             if ds > 0.4:
                 go = (px - self.x) * math.cos(mid) + (py - self.y) * math.sin(mid)
                 self.k_go = min(1.8, max(0.3, self.k_go * (1 + 0.08 * (min(2.0, max(0.0, go / ds)) - 1))))
@@ -248,6 +250,7 @@ class CorridorTracker:
             self.last_path = np.stack(self._to_world(out.path, self.x, self.y, self.th), 1)
             out.target = self._target(out.path)
         out.pose = (self.x, self.y, self.th)
+        out.k_go, out.k_turn = self.k_go, self.k_turn
         return out
 
     def _extend_start(self, m):
@@ -503,6 +506,7 @@ class CorridorDriver:
         self.B = float(cfg["vehicle"].get("track_width_eff_cm", 20.0))
         self.dmax = float(cfg["vehicle"].get("diff_max_ratio", 0.9))
         self.tries = int(c.get("recover_tries", 0))            # 길을 놓쳤을 때 후진·둘러보기 횟수 (0 = 끔)
+        self.boost_max = float(c.get("boost_max", 1.0))        # 바퀴 명령을 최대 몇 배까지 키우나 (1 = 끔)
         self.reset_recover()
         self.pivoting = False
         self.side = 0
@@ -571,6 +575,19 @@ class CorridorDriver:
         self.pivoting = False
         self.why = "recover"
         return z
+
+    @staticmethod
+    def _gain(k):
+        return max(1.0, float(np.interp(k, (0.6, 0.75), (0.95, 0.75))) / max(k, 0.1))
+
+    def boost(self, out, v, d):
+        """덜 움직인 만큼 바퀴를 더 세게: 화면으로 잰 실제/명령 비율로 키운다. 75% 넘게 움직이면 그대로 둔다. 반환 (v, d, w)."""
+        if out is not None and self.boost_max > 1.0:
+            v *= min(self.boost_max, self._gain(out.k_go))
+            lim = self.dmax * abs(v) if self.why == "drive" else 1e9
+            d *= min(self.boost_max, self._gain(out.k_turn))
+            d = max(-lim, min(lim, d))
+        return v, d, -2 * d / self.B
 
     def _step(self, out: CorridorOut | None, now):
         """반환 (v, d, w): d = 좌우 속도차(cm/s, +면 왼쪽으로 돎), w = 회전율(rad/s, 오른쪽 +)."""
