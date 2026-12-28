@@ -148,7 +148,37 @@ def make_track(name="oval", lane_width=45.0, objects=True, scenario=None):
         return _measured_track(LAB_LEFT, LAB_RIGHT, LAB_MID)
     if name == "sharp":
         return _measured_track(SHARP_LEFT, SHARP_RIGHT, SHARP_MID)
+    if name == "real":
+        return _video_track()
     raise ValueError(name)
+
+
+def _video_track(warp=0.0, seed=0):
+    """2026-12-28 영상에서 뽑은 진짜 트랙 (racer/maps). warp > 0 이면 지도와 조금 다르게 휘게 해서 지도 오차를 흉내낸다 (cm)."""
+    import os
+    z = np.load(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "maps", "track_20261228.npz"))
+    k, t, line = float(z["px_per_cm"]), z["tape"], z["line"].astype(float)
+    pad = 60
+    img = np.full((int(t.shape[0] / k) * 4 + 8 * pad, int(t.shape[1] / k) * 4 + 8 * pad), FLOOR, np.uint8)
+    im = img[4 * pad:4 * pad + t.shape[0], 4 * pad:4 * pad + t.shape[1]]
+    dash = z["dashes"].astype(float)
+    for i in range(0, len(dash) - 4, 13):                       # 짧은 검은 점선
+        cv2.line(im, tuple(int(v * 4) for v in dash[i]), tuple(int(v * 4) for v in dash[i + 4]), 40, 1, cv2.LINE_AA)
+    im[t > 100] = TAPE
+    line = line + pad
+    if warp > 0:
+        rng = np.random.default_rng(seed)
+        h, w = img.shape
+        g = [cv2.resize(rng.normal(0, warp, (6, 5)).astype(np.float32), (w, h), interpolation=cv2.INTER_CUBIC) for _ in range(2)]
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        img = cv2.remap(img, xx + 4 * g[0], yy + 4 * g[1], cv2.INTER_LINEAR, borderValue=FLOOR)
+        u = np.clip((line * 4).astype(int), 0, [w - 1, h - 1])
+        line = line - np.stack([g[0][u[:, 1], u[:, 0]], g[1][u[:, 1], u[:, 0]]], 1)
+    d = np.roll(line, -2, 0) - np.roll(line, 2, 0)
+    tr = Track(line, np.arctan2(d[:, 1], d[:, 0]), np.zeros(len(line)), float(len(line)), 21.0, True,
+               size_cm=(img.shape[1] // 4, img.shape[0] // 4))
+    tr.image = img
+    return tr
 
 
 def _corner_track(V, w):
@@ -206,6 +236,8 @@ def _measured_track(left, right, mid):
 
 
 def render_world(track: Track, px_per_cm: float, tape_cm=2.5) -> np.ndarray:
+    if getattr(track, "image", None) is not None:
+        return cv2.resize(track.image, None, fx=px_per_cm / 4.0, fy=px_per_cm / 4.0, interpolation=cv2.INTER_AREA)
     W = int(track.size_cm[0] * px_per_cm)
     H = int(track.size_cm[1] * px_per_cm)
     img = np.full((H, W), FLOOR, np.uint8)

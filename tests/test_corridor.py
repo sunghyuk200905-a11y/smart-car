@@ -11,7 +11,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 
-from racer.config import load_config  # noqa: E402
+from racer.config import load_config as _load  # noqa: E402
+
+
+def load_config(path, mode, over=()):
+    """여기는 지도 없이 달리는 예전 방식(corridor.py) 시험. 지도 주행은 test_mapdrive.py."""
+    return _load(path, mode, [*over, "lane.corridor.map.file=null"])
 
 
 def test_chroma_from_padded_yuv420():

@@ -19,6 +19,7 @@ vehicle:
   track_width_eff_cm: 20.0      # 유효 윤거. 미끄러짐 때문에 실측 좌우 바퀴 간격보다 크다
                                 # → tools/calibrate_drive.py turn 으로 측정 (calib/drive_cal.yaml 이 덮어씀)
   max_speed_cms: 80.0           # 하드웨어 최고속도 (TT 기어모터 7.4V ≈ 70~90). 모든 프로파일의 v_max 상한
+  wheel_cap_cms: 28.0           # 바퀴 하나의 명령 속도 한계 = (V_MAX_OUT 8.0 - KS 5.5) / KV 0.009. 넘기면 양쪽 바퀴가 똑같이 최대로 돌아 방향이 안 꺾인다
   diff_max_ratio: 0.9           # 좌우 속도차 / 주행속도 상한 (1 이상이면 안쪽 바퀴가 역회전)
   calibration_file: calib/drive_cal.yaml
 
@@ -82,6 +83,17 @@ lane:
     k_turn_start: 0.2
     boost_max: 2.0              # 바퀴가 명령보다 덜 돌면(약한 배터리·미끄러짐) 최대 이 배수까지 세게 돌린다 (1 = 끔)
     recover_tries: 3            # 길을 놓치면 10cm 후진하고 좌우를 둘러본다 (0 = 끔)
+    map:                        # 아는 트랙 지도 위에서 검은 점선을 따라 달린다 (racer/mapdrive.py)
+      file: racer/maps/track_20261228.npz   # 비우면(null) 예전 방식. 트랙 모양을 바꾸면 지도도 다시 만들어야 한다
+      speed: 28.0               # 바퀴 명령 속도 (28 = 최대)
+      lookahead_min_cm: 9.0     # 굽은 곳에서 보는 거리
+      lookahead_max_cm: 17.0    # 곧은 곳에서 보는 거리
+      spin_on_deg: 62.0         # 길과 이만큼 틀어졌을 때만 제자리에서 돈다
+      spin_off_deg: 25.0
+      start_cm: 435             # 평소 출발 자리 = 오른쪽 긴 세로 직선 (오른쪽 섬 안에 "ㅏ" 표시, 왼쪽은 바닥, 앞은 오른쪽으로 45도). 다른 곳에 놓아도 찾는다
+      min_match: 0.72           # 화면 테이프가 지도와 이 비율 이상 맞아야 지도 주행을 시작
+      dash_max_cm: 2.0          # 화면에 보이는 검은 점선 쪽으로 더 붙는 한도 (0 = 끔)
+      x_offset_cm: 0.0          # 차 가운데에서 카메라까지 오른쪽 거리
     obstacle:                   # 길 위의 물체 앞에서 멈춤 (racer/obstacle.py)
       enabled: true             # 그림자 때문에 자꾸 멈추면 false 또는 dark 를 60 으로
       stop_cm: 32.0             # 앞뒤 바퀴 가운데에서 길을 따라 잰 거리. 차 앞끝은 약 12cm

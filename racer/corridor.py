@@ -141,6 +141,7 @@ class CorridorOut:
     k_go: float = 1.0            # 실제 움직임 / 명령 (직진, 회전). 배터리가 약하거나 바퀴가 미끄러지면 1 보다 작다
     k_turn: float = 1.0
     bias: float = 0.0            # 직진 명령 1cm 마다 저절로 도는 각 (rad, 오른쪽 +)
+    on_map: bool = False         # 아는 지도 위에서 달리는 중 (racer/mapdrive.py)
     target: tuple = (0.0, 0.0)   # 지금 향해 갈 점 (차량 좌표)
 
 

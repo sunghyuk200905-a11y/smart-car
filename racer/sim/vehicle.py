@@ -29,6 +29,7 @@ class SimVehicle:
         sc = cfg.get("sim", {})
         self.encoder = bool(sc.get("encoder", True))
         self.k_err = 1.0 if self.encoder else float(sc.get("open_loop_speed_error", 1.0))
+        self.wheel_cap = float(sc.get("wheel_cap_cms", V.get("wheel_cap_cms", 1e9) if getattr(track, "image", None) is not None else 1e9))
         self.k_right = float(sc.get("right_wheel_gain", 1.0))      # 오른쪽 바퀴가 약한 정도 (1 = 정상)
         self.v_est = 0.0
         self.odom_est = 0.0
@@ -66,8 +67,10 @@ class SimVehicle:
             self.v_est = self._lag(self.v_est, self.target_v, dt)
             self.odom_est += self.v_est * dt
             if self.diff:
-                self.vl = self._lag(self.vl, k * (self.target_v - self.target_d), dt)
-                self.vr = self._lag(self.vr, k * self.k_right * (self.target_v + self.target_d), dt)
+                cap = self.wheel_cap                             # 바퀴마다 전압 한계에서 잘린다 (펌웨어 V_MAX_OUT)
+                tl, tr = (max(-cap, min(cap, q)) for q in (self.target_v - self.target_d, self.target_v + self.target_d))
+                self.vl = self._lag(self.vl, k * tl, dt)
+                self.vr = self._lag(self.vr, k * self.k_right * tr, dt)
                 self.v = 0.5 * (self.vl + self.vr)
                 ds = self.v * dt
                 # 왼쪽 바퀴가 빠르면 오른쪽으로 돈다 (월드 θ 증가 = 시계방향 = 오른쪽)
