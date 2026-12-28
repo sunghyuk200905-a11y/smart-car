@@ -76,7 +76,8 @@ def test_one_line_start_with_turned_camera():
     """카메라가 오른쪽으로 15도 돌아가 왼쪽 테이프가 안 보여도 각도를 맞추고 첫 코너들을 돈다 (2026-12-28 실차 상황)."""
     from racer.lane.birdseye import ground_to_image_h
     from racer.pipeline import Racer
-    cfg = load_config(None, "safe", ["camera.pitch_deg=36", "camera.yaw_deg=15", "camera.x_offset_cm=3"])
+    cfg = load_config(None, "safe", ["camera.pitch_deg=36", "camera.yaw_deg=15", "camera.x_offset_cm=3",
+                                      "lane.corridor.start_corner_deg=90"])
     r = Racer(cfg, sim=True, track="lab", log=False, quiet=True, sim_start={"s0": 8.0})
     cfg["camera"].update(pitch_deg=13.0, yaw_deg=0.0, x_offset_cm=5.0)
     r.corr.set_homography(ground_to_image_h(cfg["camera"], r.lores))
@@ -105,7 +106,7 @@ def test_bridge_gaps_line_and_corner():
 
 def test_stops_for_obstacle_and_resumes():
     from racer.pipeline import Racer
-    cfg = load_config(None, "safe", ["camera.pitch_deg=36", "camera.x_offset_cm=3"])
+    cfg = load_config(None, "safe", ["camera.pitch_deg=36", "camera.x_offset_cm=3", "lane.corridor.start_corner_deg=90"])
     r = Racer(cfg, sim=True, track="lab", log=False, quiet=True, sim_start={"s0": 8.0})
     ob = r.track.pts[75]
     r.cam.boxes = [(ob[0], ob[1], 4.0)]

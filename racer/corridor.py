@@ -657,8 +657,8 @@ def fit_camera_tilt(blue, cam, size, lane_w, thr, own=None):
     return best[1], best[2], best[3], -math.degrees(math.atan2(d[0], d[1])), 0.5 * (lat[0] + lat[1])
 
 
-def fit_camera_one_line(blue, cam, size, thr, own=None):
-    """한 줄만 보일 때: 그 줄이 직각으로 꺾이는 것과 테이프 굵기가 일정한 것을 이용해 카메라 각도를 찾는다.
+def fit_camera_one_line(blue, cam, size, thr, own=None, corner_deg=90.0):
+    """한 줄만 보일 때: 그 줄이 corner_deg 만큼 꺾이는 것(90 = 직각)과 테이프 굵기가 일정한 것을 이용해 카메라 각도를 찾는다.
     차가 출발 직선과 나란히 놓였다고 보고, 줄이 비스듬하게 보이는 만큼은 카메라가 옆을 본 것(yaw)으로 친다.
     반환 (pitch_deg, roll_deg, 오차, yaw_deg, 테이프 굵기 cm, 카메라에서 줄까지 옆 거리 cm) 또는 None."""
     from .lane.birdseye import ground_to_image_h
@@ -725,7 +725,7 @@ def fit_camera_one_line(blue, cam, size, thr, own=None):
             return None
         sl = np.polyfit(good[g2] * 1.5, c[g2], 1)[0]
         ang = math.degrees(math.atan(sl))                   # 직각에서 벗어난 정도
-        e = ((w1 / w0 - 1.0) / 0.08) ** 2 + (ang / 3.0) ** 2 + (roll / 4.0) ** 2
+        e = ((w1 / w0 - 1.0) / 0.08) ** 2 + ((ang - (90.0 - corner_deg)) / 3.0) ** 2 + (roll / 4.0) ** 2
         yaw = -math.degrees(math.atan2(d[0], d[1]))
         # 차가 줄과 나란할 때 카메라에서 줄 가운데까지의 옆 거리 (+오른쪽)
         cx, cy = float(cam.get("x_offset_cm", 0.0)), float(cam["y_from_rear_axle_cm"])

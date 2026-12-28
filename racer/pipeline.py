@@ -256,7 +256,8 @@ class Racer:
             r = None
         one = r is None
         if one and (self.tilt is None or self.tilt_one) and self.cfg["lane"]["corridor"].get("one_line_start"):
-            z = fit_camera_one_line(blue, cam, self.lores, self.corr.thr, self.corr.own)
+            z = fit_camera_one_line(blue, cam, self.lores, self.corr.thr, self.corr.own,
+                                    float(self.cfg["lane"]["corridor"].get("start_corner_deg", 90.0)))
             if z and z[2] < 4.0:                 # 길 가운데 = 보이는 줄에서 차선 폭의 절반
                 r = (z[0], z[1], z[2], z[3], z[5] - (0.5 if z[5] > 0 else -0.5) * self.corr.w)
         if r is None or not (self.tilt is None or self.tilt_one or r[2] < self.tilt[2] + 0.5):

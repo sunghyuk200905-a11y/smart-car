@@ -44,7 +44,7 @@ class ObstacleWatch:
             return None
         fy, fc = float(np.median(Y[ok])), float(np.median(C[ok]))
         odd = (ok & ((Y < fy - self.dark) | (C < fc - self.chroma))).astype(np.uint8)
-        odd = cv2.morphologyEx(odd, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))      # 골판지 이음새 같은 가는 선 제거
+        odd = cv2.morphologyEx(odd, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))      # 골판지 이음새·틈 (5cm 보다 가는 것) 제거
         if not odd.any():
             return None
         s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(path, axis=0).T))])
