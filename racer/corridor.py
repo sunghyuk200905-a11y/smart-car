@@ -30,8 +30,8 @@ _ring = ((_r >= 3.5) & (_r <= 9.5)).astype(np.float32)
 _KX, _KY = _ring * _g[1] / np.maximum(_r, 1), _ring * _g[0] / np.maximum(_r, 1)
 
 
-def tape_ends(tape, seen):
-    """테이프가 끊긴 끝. 반환 [(x, y, dx, dy)] 격자 좌표, d = 줄이 이어질 방향. 못 본 곳과 닿은 끝은 뺀다."""
+def tape_ends(tape, seen, cut=None):
+    """테이프가 끊긴 끝. 반환 [(x, y, dx, dy)] 격자 좌표, d = 줄이 이어질 방향. 못 본 곳과 닿은 끝은 빼서 cut 에 담는다."""
     t = tape.astype(np.float32)
     b = cv2.BORDER_CONSTANT
     n = cv2.filter2D(t, cv2.CV_32F, _ring, borderType=b)
@@ -49,11 +49,16 @@ def tape_ends(tape, seen):
         j = int(np.argmax(c * d[0] + r * d[1]))
         x, y = float(c.mean() + ((c[j] - c.mean()) * d[0] + (r[j] - r.mean()) * d[1]) * d[0]), \
             float(r.mean() + ((c[j] - c.mean()) * d[0] + (r[j] - r.mean()) * d[1]) * d[1])
-        ok = True
+        ok, off = True, False
         for q in (3.0, 5.0):
             u, v = int(round(x + q * d[0])), int(round(y + q * d[1]))
-            if not (0 <= u < W and 0 <= v < H) or not seen[v, u] or tape[v, u]:
-                ok = False
+            if not (0 <= u < W and 0 <= v < H) or tape[v, u]:
+                ok = off = False
+                break
+            if not seen[v, u]:
+                ok, off = False, True
+        if off and cut is not None and not _is_corner(tape, x, y, d):
+            cut.append((x, y, float(d[0]), float(d[1])))
         if ok and not _is_corner(tape, x, y, d):
             out.append((x, y, float(d[0]), float(d[1])))
     return out
@@ -72,10 +77,11 @@ def _is_corner(tape, x, y, d):
     return False
 
 
-def bridge_gaps(tape, seen, max_gap, extend):
+def bridge_gaps(tape, seen, max_gap, extend, start=False):
     """끊긴 테이프를 잇는 가상의 줄 (uint8). ① 같은 줄 위의 두 끝 ② 직각으로 만나는 두 끝 ③ 짝이 없으면 조금 연장."""
     v = np.zeros_like(tape)
-    E = tape_ends(tape, seen)
+    cut = []
+    E = tape_ends(tape, seen, cut)
     used = [False] * len(E)
     pairs = []
     for i in range(len(E)):
@@ -109,6 +115,15 @@ def bridge_gaps(tape, seen, max_gap, extend):
             if tape[r, c].any():                                # 다른 줄 옆구리에 가서 닿는 연장은 길을 막는 가짜 벽
                 continue
             cv2.line(v, (int(round(x)), int(round(y))), (int(round(x + extend * dx)), int(round(y + extend * dy))), 1, 2)
+    if extend > 0:                                              # 화면 끝에서 잘린 줄: 못 본 곳으로 곧게 이어진다고 본다
+        for x, y, dx, dy in cut:
+            if start and dy > 0.7 and abs(x + X0) < 25 and y > Y1 - 50:   # 출발 직선의 차 옆 줄은 이미 지도에 있다
+                continue
+            z = np.zeros_like(tape)
+            cv2.line(z, (int(round(x)), int(round(y))), (int(round(x + extend * dx)), int(round(y + extend * dy))), 1, 2)
+            near = np.zeros_like(tape)
+            cv2.circle(near, (int(round(x)), int(round(y))), 6, 1, -1)
+            v |= z & ((seen == 0).astype(np.uint8) | near)
     return v
 
 
@@ -136,6 +151,8 @@ class CorridorTracker:
         self.ld = float(c["lookahead_cm"])
         self.gap = float(c.get("max_gap_cm", 0.0))
         self.gap_ext = float(c.get("gap_extend_cm", 0.0))
+        self.pad, self.open_end = 7, False                         # 테이프 둘레 여유(칸), 길 끝이 아직 못 본 곳으로 이어지나
+        self.min_len = 30.0
         self.virtual = None                                        # 끊긴 곳을 이은 가상의 줄 (차량 격자)
         self.src = src_size
         self.own = np.full((src_size[1], src_size[0]), 255, np.uint8)      # 0 = 내 차 부품이 가리는 곳
@@ -335,6 +352,20 @@ class CorridorTracker:
 
     # ---------------------------------------------------------------- planning
     def _plan(self):
+        self.pad = 7
+        best = self._plan_pad()
+        if self.open_end:
+            return best
+        # 막다른 길로 나오면 지도에서 좁게 보이는 출구가 있는지 여유를 줄여 다시 본다.
+        # 갑자기 훨씬 길어진 길은 테이프 끝 틈으로 트랙 밖에 새어 나간 것이므로 버린다
+        self.pad = 5
+        q = self._plan_pad()
+        if self.open_end and self.min_len <= q[1] <= best[1] + 35.0:
+            return q
+        self.pad, self.open_end = 7, False
+        return best
+
+    def _plan_pad(self):
         if self.gap <= 0:
             return self._search(0.0, 0.0)
         p, n = self._search(self.gap, self.gap_ext)
@@ -343,9 +374,11 @@ class CorridorTracker:
                 q, m = self._search(g, e)
                 if m > max(30.0, 1.5 * n):
                     return q, m
+            self._search(self.gap, self.gap_ext)
         return p, n
 
     def _search(self, gap, ext):
+        self.open_end = False
         M = self._l2w(Y1)
         M[:, 2] -= 0.5
         tape = cv2.warpAffine(self.E, M, (LW, LH), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP) > 0.4
@@ -359,9 +392,9 @@ class CorridorTracker:
         cv2.circle(free, (cx, cy), 9, 1, -1)
         tape = tape.astype(np.uint8)
         if gap > 0:
-            self.virtual = bridge_gaps(tape, seen, gap, ext)
+            self.virtual = bridge_gaps(tape, seen, gap, ext, self._dist_from_start() < self.near_free)
             tape = tape | self.virtual
-        block = cv2.dilate(tape, np.ones((7, 7), np.uint8))         # 테이프의 작은 틈은 메운다
+        block = cv2.dilate(tape, np.ones((self.pad, self.pad), np.uint8))         # 테이프의 작은 틈은 메운다
         clear = cv2.distanceTransform(1 - tape, cv2.DIST_L2, 3)
         # 지나온 길 막기
         c, s = math.cos(self.th), math.sin(self.th)
@@ -407,7 +440,15 @@ class CorridorTracker:
             left &= 1 - front
         if k < 6:
             return np.zeros((0, 2)), 0.0
-        rr, cc = np.nonzero(level == k)
+        # 막다른 구석보다, 아직 못 본 곳으로 이어지는 칸(= 길이 계속되는 쪽)을 목표로 한다
+        open_ = ((free == 0) & (block == 0)).astype(np.uint8)
+        edge = (cv2.dilate(open_, K3, iterations=2) > 0) & (level >= max(20, int(0.6 * k)))
+        self.open_end = bool(edge.any())
+        if self.open_end:
+            k = int(level[edge].max())
+            rr, cc = np.nonzero(edge & (level == k))
+        else:
+            rr, cc = np.nonzero(level == k)
         j = int(np.argmax(clear[rr, cc]))
         r, q = int(rr[j]), int(cc[j])
         path = [(r, q)]

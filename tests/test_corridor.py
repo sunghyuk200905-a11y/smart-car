@@ -108,7 +108,7 @@ def test_stops_for_obstacle_and_resumes():
     from racer.pipeline import Racer
     cfg = load_config(None, "safe", ["camera.pitch_deg=36", "camera.x_offset_cm=3", "lane.corridor.start_corner_deg=90"])
     r = Racer(cfg, sim=True, track="lab", log=False, quiet=True, sim_start={"s0": 8.0})
-    ob = r.track.pts[75]
+    ob = r.track.pts[90]                                    # 75(첫 코너 직후 오른쪽)는 카메라 시야 밖이라 못 볼 수 있다
     r.cam.boxes = [(ob[0], ob[1], 4.0)]
     t0 = time.monotonic()
     r.hold_until = t0 + 1.5
@@ -170,3 +170,13 @@ def test_sharp_track_full_pipeline():
     r.hold_until = t0 + 2.0
     r.run(stop_when=lambda rr: np.hypot(*(rr.vehicle.pose()[0] - goal)) < 13 or time.monotonic() - t0 > 40)
     assert np.hypot(*(r.vehicle.pose()[0] - goal)) < 14 and r.vehicle.off_track == 0
+
+
+def test_line_cut_by_view_edge_continues():
+    from racer.corridor import bridge_gaps
+    seen = np.ones((130, 120), np.uint8)
+    seen[:, :50] = 0                                           # 왼쪽은 아직 못 본 곳
+    t = np.zeros((130, 120), np.uint8)
+    t[60:63, 52:110] = 1
+    v = bridge_gaps(t, seen, 42, 20)
+    assert v[58:65, 36:50].any(0).all()                        # 화면 밖으로 나간 줄은 곧게 이어진다고 본다
