@@ -252,7 +252,7 @@ class Racer:
         if cam.get("homography_file"):
             return
         r = fit_camera_tilt(blue, dict(cam, yaw_deg=0.0), self.lores, self.corr.w, self.corr.thr, self.corr.own)
-        if r and (r[2] >= 1.0 or abs(r[1]) > 6.0 or abs(r[3]) > 30.0):
+        if r and (r[2] >= 1.0 or abs(r[1]) > 4.0 or abs(r[3]) > 30.0):
             r = None
         one = r is None
         if one and (self.tilt is None or self.tilt_one) and self.cfg["lane"]["corridor"].get("one_line_start"):
@@ -331,7 +331,9 @@ class Racer:
             elif seen_ob and vt > self.corr_drv.v_slow:
                 f = self.corr_drv.v_slow / vt
                 vt, d, w = vt * f, d * f, w * f
-            if vt > v:                           # 출발만 부드럽게, 감속은 바로
+            if hw_stop or holding or no_tilt or blocked:
+                self.corr_drv.reset_recover()
+            if vt > v and vt > 0:                # 출발만 부드럽게, 감속은 바로
                 nv = min(vt, max(v + 120.0 * dt, 10.0))
                 d, w = d * nv / vt, w * nv / vt
                 v = nv

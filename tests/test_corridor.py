@@ -124,3 +124,28 @@ def test_stops_for_obstacle_and_resumes():
     r.run(stop_when=stop)
     assert seen and r.vehicle.progress > 130               # 멈췄다가 다시 출발해 지나간다
     assert min(s for s in seen) > 16                       # 차 앞끝(약 12cm)이 물체에 닿기 전에 멈춤
+
+
+def test_recover_reverses_then_gives_up():
+    from racer.corridor import CorridorDriver, CorridorOut
+    d = CorridorDriver(load_config(None, "safe"))
+    y = np.linspace(0, 60, 60)
+    good = np.stack([np.zeros(60), y], 1)
+    t, log = 0.0, []
+
+    def run(sec, path, length):
+        nonlocal t
+        for _ in range(int(sec * 50)):
+            t += 0.02
+            v, _, w = d.step(CorridorOut(t=t, seen=True, path=path, length=length, target=(0.0, 18.0)), t)
+            log.append((d.why, v, w))
+    run(1.0, np.zeros((0, 2)), 0.0)
+    assert all(v == 0 and w == 0 for _, v, w in log)          # 출발 전에 길이 없으면 움직이지 않는다
+    run(2.0, good, 60.0)
+    log.clear()
+    run(1.0, np.zeros((0, 2)), 0.0)
+    assert min(v for _, v, _ in log) < -10                    # 달리다 길을 놓치면 후진
+    run(0.5, good, 60.0)
+    assert log[-1][0] == "drive" and log[-1][1] > 0           # 다시 보이면 바로 출발
+    run(40.0, np.zeros((0, 2)), 0.0)
+    assert log[-1][1:] == (0.0, 0.0)                          # 끝내 못 찾으면 멈춘다

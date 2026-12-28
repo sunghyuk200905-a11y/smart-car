@@ -61,7 +61,7 @@ class LiveView:
             if why is None or o is None:
                 return "카메라 준비 중"
             return {"drive": f"길 따라 달리는 중 {self.r.v_plan:.0f}cm/s", "pivot": "제자리에서 도는 중",
-                    "obstacle": "앞에 물체가 있어서 멈춤. 치우면 다시 출발해", "end": "갈 길이 안 보여서 멈춤", "lost": "파란 테이프가 안 보여서 멈춤",
+                    "obstacle": "앞에 물체가 있어서 멈춤. 치우면 다시 출발해", "recover": "길을 놓쳐서 후진하고 다시 찾는 중", "end": "갈 길이 안 보여서 멈춤", "lost": "파란 테이프가 안 보여서 멈춤",
                     "no_tilt": "두 줄이 잘 안 보여서 출발 못 함. 차를 직선 가운데에 놓아줘",
                     "hw_stop": "아두이노 연결 이상으로 멈춤"}.get(why, "준비 중")
         beh = getattr(self.r, "last_beh", None)

@@ -77,6 +77,7 @@ lane:
     one_line_start: true        # 두 줄이 다 안 보이면 한 줄과 직각 코너로 각도를 맞춤. 차를 출발 직선과 나란히 놓을 것
     max_gap_cm: 42.0            # 테이프가 이 길이까지 끊겨도 이어진 것으로 본다 (0 = 끔)
     gap_extend_cm: 20.0         # 맞은편 끝이 아직 안 보이면 끊긴 끝을 이만큼 연장
+    recover_tries: 3            # 길을 놓치면 10cm 후진하고 좌우를 둘러본다 (0 = 끔)
     obstacle:                   # 길 위의 물체 앞에서 멈춤 (racer/obstacle.py)
       enabled: true             # 그림자 때문에 자꾸 멈추면 false 또는 dark 를 60 으로
       stop_cm: 32.0             # 앞뒤 바퀴 가운데에서 길을 따라 잰 거리. 차 앞끝은 약 12cm

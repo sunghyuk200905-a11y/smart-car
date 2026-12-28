@@ -197,7 +197,11 @@ class CorridorTracker:
                 go = (px - self.x) * math.cos(mid) + (py - self.y) * math.sin(mid)
                 self.k_go = min(1.8, max(0.3, self.k_go * (1 + 0.08 * (min(2.0, max(0.0, go / ds)) - 1))))
         self.x, self.y, self.th = px, py, pth
-        if math.hypot(px - self.trail[-1][0], py - self.trail[-1][1]) > 1.5:
+        if ds < 0:                                                 # 후진: 되돌아온 만큼 지나온 길에서 지운다
+            c, s = math.cos(pth), math.sin(pth)
+            while len(self.trail) > 1 and (self.trail[-1][0] - px) * c + (self.trail[-1][1] - py) * s > 0:
+                self.trail.pop()
+        elif math.hypot(px - self.trail[-1][0], py - self.trail[-1][1]) > 1.5:
             self.trail = (self.trail + [(px, py)])[-90:]
         if self.frames == 0 and out.seen:
             self._extend_start(m)
@@ -437,12 +441,77 @@ class CorridorDriver:
         self.min_path = float(c["min_path_cm"])
         self.B = float(cfg["vehicle"].get("track_width_eff_cm", 20.0))
         self.dmax = float(cfg["vehicle"].get("diff_max_ratio", 0.9))
+        self.tries = int(c.get("recover_tries", 0))            # 길을 놓쳤을 때 후진·둘러보기 횟수 (0 = 끔)
+        self.reset_recover()
         self.pivoting = False
         self.side = 0
         self.why = "wait"
         self.target = (0.0, 0.0)
 
+    def reset_recover(self):
+        self.moved = 0.0                                        # 마지막으로 길을 잃은 뒤 제대로 달린 시간
+        self.n_try, self.phase, self.t_ph, self.t_bad, self.t_last = 0, None, 0.0, None, None
+
+    def _recover(self, out, now):
+        """길이 안 보일 때: 0.5초 기다림 → 10cm 후진 → 왼쪽·오른쪽 둘러보기. 길이 다시 보이면 바로 끝낸다."""
+        good = out.length >= max(28.0, 2 * self.min_path) and out.blind_cm <= self.max_blind
+        if self.phase in ("back", "left", "right", "wait") and good and now - self.t_ph > 0.25:
+            self.phase = None
+            return None
+        if self.phase is None:
+            if self.n_try >= self.tries:
+                return None
+            self.n_try += 1
+            self.phase, self.t_ph = "back", now
+            self.first = -1 if self.n_try % 2 else 1
+        el = now - self.t_ph
+        if self.phase == "back":
+            if el < 0.7:
+                return -15.0, 0.0, 0.0
+            self.phase, self.t_ph, el = "left", now, 0.0
+        turn = math.radians(35.0) / (0.8 * self.rate)
+        if self.phase == "left":                                # 먼저 한쪽으로 35도
+            if el < turn:
+                w = self.first * 0.8 * self.rate
+                return 0.0, -w * self.B / 2, w
+            self.phase, self.t_ph, el = "right", now, 0.0
+        if self.phase == "right":                               # 반대쪽으로 70도
+            if el < 2 * turn:
+                w = -self.first * 0.8 * self.rate
+                return 0.0, -w * self.B / 2, w
+            self.phase, self.t_ph, el = "wait", now, 0.0
+        if el < 0.4:
+            return 0.0, 0.0, 0.0
+        self.phase = None
+        return self._recover(out, now) if self.n_try < self.tries else None
+
     def step(self, out: CorridorOut | None, now):
+        if self.tries <= 0 or out is None or now - out.t > self.hold:
+            return self._step(out, now)
+        dt = 0.0 if self.t_last is None else min(0.1, now - self.t_last)
+        self.t_last = now
+        r = self._step(out, now) if self.phase is None else (0.0, 0.0, 0.0)
+        bad = self.phase is not None or self.why in ("end", "lost")
+        if not bad:
+            self.t_bad = None
+            self.moved += dt
+            if self.moved > 3.0:                                # 3초 넘게 잘 달렸으면 횟수를 다시 채운다
+                self.n_try = 0
+            return r
+        if self.t_bad is None:
+            self.t_bad = now
+        if self.phase is None and (now - self.t_bad < 0.5 or (self.moved < 0.3 and self.n_try == 0)):
+            return r                                            # 출발도 못 한 상태에서는 움직이지 않는다
+        z = self._recover(out, now)
+        if z is None:
+            self.t_bad = None if self.phase is None and self.n_try < self.tries else self.t_bad
+            self.moved = min(self.moved, 0.5)
+            return self._step(out, now)
+        self.pivoting = False
+        self.why = "recover"
+        return z
+
+    def _step(self, out: CorridorOut | None, now):
         """반환 (v, d, w): d = 좌우 속도차(cm/s, +면 왼쪽으로 돎), w = 회전율(rad/s, 오른쪽 +)."""
         if out is None or now - out.t > self.hold or out.blind_cm > self.max_blind:
             self.pivoting, self.why = False, "lost"
