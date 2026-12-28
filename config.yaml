@@ -77,6 +77,14 @@ lane:
     one_line_start: true        # 두 줄이 다 안 보이면 한 줄과 직각 코너로 각도를 맞춤. 차를 출발 직선과 나란히 놓을 것
     max_gap_cm: 42.0            # 테이프가 이 길이까지 끊겨도 이어진 것으로 본다 (0 = 끔)
     gap_extend_cm: 20.0         # 맞은편 끝이 아직 안 보이면 끊긴 끝을 이만큼 연장
+    obstacle:                   # 길 위의 물체 앞에서 멈춤 (racer/obstacle.py)
+      enabled: true             # 그림자 때문에 자꾸 멈추면 false 또는 dark 를 60 으로
+      stop_cm: 32.0             # 앞뒤 바퀴 가운데에서 길을 따라 잰 거리. 차 앞끝은 약 12cm
+      slow_cm: 50.0
+      half_width_cm: 7.0
+      dark: 45                  # 바닥보다 이만큼 어두우면 물체
+      chroma: 20                # 바닥과 색차(U-V)가 이만큼 다르면 물체
+      min_area_cm2: 14
     auto_tilt: true             # 출발 전 대기 중에 두 줄을 보고 카메라 기울기를 스스로 맞춤 (직선에 놓을 것)
   corner:                       # 직각 커브 (racer/corner.py). differential 전용
     enabled: true

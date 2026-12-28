@@ -49,6 +49,7 @@ class SimCamera:
         self.seq = 0
         self.sensor_latency = float(sc.get("sensor_latency_ms", 0.0)) / 1e3
         self._next = time.monotonic()
+        self.boxes = []                # 길 위의 물체 [(x, y, 반폭 cm)] (월드 좌표)
         self.started = False
         self.render_cpu = 0.0
 
@@ -98,6 +99,16 @@ class SimCamera:
         d[: self.sky_rows] = -20
         c = cv2.resize(np.clip(128 + 0.6 * d, 0, 255).astype(np.uint8), (self.size[0] // 2, self.size[1] // 2),
                        interpolation=cv2.INTER_AREA)
+        for bx, by, hw in self.boxes:
+            f, rt = np.array([math.cos(th), math.sin(th)]), np.array([-math.sin(th), math.cos(th)])
+            q = np.array([[bx - hw, by - hw], [bx + hw, by - hw], [bx + hw, by + hw], [bx - hw, by + hw]]) - p
+            g = np.stack([q @ rt, q @ f, np.ones(4)])
+            if (g[1] < 9).any():
+                continue
+            uv = self.H @ g
+            uv = (uv[:2] / uv[2]).T
+            cv2.fillConvexPoly(buf, np.round(uv).astype(np.int32), 60)
+            cv2.fillConvexPoly(c, np.round(uv / 2).astype(np.int32), 104)
         return Frame(seq=self.seq, t=t_exp, y=buf, c=c, meta=None)
 
     def color_crop(self, box):

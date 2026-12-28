@@ -139,7 +139,7 @@ class Racer:
         self.state_slot = LatestSlot()
         self.infer_slot = self.simdet.slot if (sim and self.simdet) else LatestSlot()
         # 파란 테이프 통로 주행 (lane.mode: corridor)
-        self.corr = self.corr_drv = None
+        self.corr = self.corr_drv = self.obst = None
         self.tilt = None                         # (pitch, roll, 오차) 자동 보정 결과
         self.tilt_one = False                    # True = 한 줄만 보고 맞춘 각도 (두 줄이 보이면 바꾼다)
         self.corr_out = None
@@ -148,6 +148,8 @@ class Racer:
             from .corridor import CorridorDriver, CorridorTracker
             self.corr = CorridorTracker(cfg, H, self.lores)
             self.corr_drv = CorridorDriver(cfg)
+            from .obstacle import ObstacleWatch
+            self.obst = ObstacleWatch(cfg, self.corr)
             self.corner = self.corner_det = None
             self.cam.want_chroma = True
         self._motion = deque([(0.0, 0.0, 0.0)], maxlen=200)   # (t, 누적 이동 cm, 누적 회전 rad) 명령 기준
@@ -284,6 +286,7 @@ class Racer:
                     self._fit_tilt(fr.c.copy())
                     t_fit = time.monotonic()
                 self.corr.reset()
+                self.obst.reset()
                 prev = None
                 moving = not waiting and not (self.need_tilt and self.tilt is None)
             t0 = time.perf_counter()
@@ -291,13 +294,14 @@ class Racer:
             ds, dth = (0.0, 0.0) if prev is None else (cur[0] - prev[0], cur[1] - prev[1])
             prev = cur
             out = self.corr.process(fr.c, fr.t, ds, dth, fr.seq)
+            self.obst.update(fr.y, out.path)
             out.proc_ms = (time.perf_counter() - t0) * 1e3
             self.prof.add_ms("lane", out.proc_ms)
             self.corr_out = out
             self.state_slot.put(out)
 
     def _corridor_control_loop(self):
-        """길 → 바퀴 명령. 사람·표지판·신호등 판단 없음. 정지 조건: 길 없음, 하드웨어 이상, 정지 버튼."""
+        """길 → 바퀴 명령. 사람·표지판·신호등 구분은 없음. 정지 조건: 길 없음, 길 위의 물체, 하드웨어 이상, 정지 버튼."""
         period = 1.0 / float(self.cfg["control"]["min_hz"])
         last_seq, out = 0, None
         t_prev = time.monotonic()
@@ -319,6 +323,14 @@ class Racer:
             if hw_stop or holding or no_tilt:
                 vt = d = w = 0.0
                 self.corr_drv.pivoting = False
+            seen_ob = self.obst.dist is not None
+            blocked = self.obst.blocked and not (hw_stop or holding or no_tilt)
+            if blocked:                          # 길 위에 물체 → 치울 때까지 정지
+                vt = d = w = 0.0
+                self.corr_drv.pivoting = False
+            elif seen_ob and vt > self.corr_drv.v_slow:
+                f = self.corr_drv.v_slow / vt
+                vt, d, w = vt * f, d * f, w * f
             if vt > v:                           # 출발만 부드럽게, 감속은 바로
                 nv = min(vt, max(v + 120.0 * dt, 10.0))
                 d, w = d * nv / vt, w * nv / vt
@@ -336,7 +348,7 @@ class Racer:
             rot += we * dt
             self._motion.append((now, odo, rot))
             self.v_plan = v
-            self.last_why = why = "hold" if holding else "hw_stop" if hw_stop else "no_tilt" if no_tilt else self.corr_drv.why
+            self.last_why = why = "hold" if holding else "hw_stop" if hw_stop else "no_tilt" if no_tilt else "obstacle" if blocked else self.corr_drv.why
             ctl_ms = (time.perf_counter() - t_wake) * 1e3
             self.prof.add_ms("control", ctl_ms)
             self.control_ticks += 1

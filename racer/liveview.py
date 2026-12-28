@@ -20,7 +20,7 @@ PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewp
 img{display:block;margin:12px auto 0;width:min(96vw,860px);background:#000;aspect-ratio:4/3}#s{min-height:27px;margin:12px}
 button{font:inherit;font-weight:700;background:#c62828;color:#fff;border:0;border-radius:8px;padding:14px 56px;min-height:52px;cursor:pointer}
 p{color:#aab3c0;font-size:15px}</style><img id="v" alt="차 카메라 화면"><div id="s" role="status">연결 중</div><button id="b">정지</button>
-<p>노랑: 알아본 테이프, 초록: 가려는 길, 빨간 점: 지금 향하는 곳. 스페이스바로도 정지</p><script>
+<p>노랑: 알아본 테이프, 파란 띠: 가려는 길, 빨간 네모: 앞의 물체. 오른쪽 위 지도의 주황색은 끊긴 곳을 이은 선. 스페이스바로도 정지</p><script>
 const s=document.getElementById('s'),v=document.getElementById('v');let ok=false;
 const stop=()=>fetch('/stop',{method:'POST',headers:{'X-Panel':'1'}});document.getElementById('b').onclick=stop;
 addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();stop()}});
@@ -61,7 +61,7 @@ class LiveView:
             if why is None or o is None:
                 return "카메라 준비 중"
             return {"drive": f"길 따라 달리는 중 {self.r.v_plan:.0f}cm/s", "pivot": "제자리에서 도는 중",
-                    "end": "갈 길이 안 보여서 멈춤", "lost": "파란 테이프가 안 보여서 멈춤",
+                    "obstacle": "앞에 물체가 있어서 멈춤. 치우면 다시 출발해", "end": "갈 길이 안 보여서 멈춤", "lost": "파란 테이프가 안 보여서 멈춤",
                     "no_tilt": "두 줄이 잘 안 보여서 출발 못 함. 차를 직선 가운데에 놓아줘",
                     "hw_stop": "아두이노 연결 이상으로 멈춤"}.get(why, "준비 중")
         beh = getattr(self.r, "last_beh", None)
@@ -121,17 +121,54 @@ class LiveView:
         o = r.corr_out
         if o is not None and len(o.path) > 1:
             H = ground_to_image_h(r.cfg["camera"], r.lores)
-            q = np.vstack([o.path[o.path[:, 1] > r.cfg["camera"]["y_from_rear_axle_cm"] + 4], [o.target]])
-            p = np.column_stack([q, np.ones(len(q))]) @ H.T
-            ok = p[:, 2] * np.sign(H[2] @ np.array([0, 60, 1.0])) > 1e-6
-            uv = p[:, :2] / np.where(np.abs(p[:, 2:3]) < 1e-9, 1e-9, p[:, 2:3]) * self.scale
-            a = uv[:-1][ok[:-1]]
-            a = a[(np.abs(a) < 5000).all(1)]
-            if len(a) > 1:
-                cv2.polylines(img, [a.astype(np.int32)], False, (0, 220, 0), 6, cv2.LINE_AA)
-            if ok[-1] and (np.abs(uv[-1]) < 5000).all():
-                cv2.circle(img, (int(uv[-1][0]), int(uv[-1][1])), 9, (0, 0, 255), -1, cv2.LINE_AA)
+            sgn = np.sign(H[2] @ np.array([0, 60, 1.0]))
+
+            def proj(q):
+                p = np.column_stack([q, np.ones(len(q))]) @ H.T
+                good = p[:, 2] * sgn > 1e-6
+                uv = p[:, :2] / np.where(np.abs(p[:, 2:3]) < 1e-9, 1e-9, p[:, 2:3]) * self.scale
+                return uv, good & (np.abs(uv) < 5000).all(1)
+            blocked = r.obst is not None and r.obst.blocked
+            q = o.path[o.path[:, 1] > r.cfg["camera"]["y_from_rear_axle_cm"] + 4][::3]
+            if len(q) > 2:                          # 차 폭만 한 띠로 갈 길을 그린다
+                t = np.gradient(q, axis=0)
+                t /= np.hypot(*t.T)[:, None] + 1e-6
+                nrm = np.stack([t[:, 1], -t[:, 0]], 1) * 6.5
+                (l, gl), (e, ge) = proj(q - nrm), proj(q + nrm)
+                g = gl & ge
+                lay = img.copy()
+                col = (60, 60, 230) if blocked else (235, 150, 40)
+                for i in range(len(q) - 1):
+                    if g[i] and g[i + 1]:
+                        cv2.fillConvexPoly(lay, np.array([l[i], l[i + 1], e[i + 1], e[i]]).astype(np.int32), col)
+                cv2.addWeighted(lay, 0.55, img, 0.45, 0, dst=img)
+            if r.obst is not None and r.obst.box is not None:
+                uv, g = proj(np.array([r.obst.box]))
+                if g[0]:
+                    x, y = uv[0].astype(int)
+                    cv2.rectangle(img, (x - 45, y - 45), (x + 45, y + 45), (0, 0, 255), 4)
+            self._minimap(img, o)
         return img
+
+    def _minimap(self, img, o):
+        """오른쪽 위: 차가 기억하는 지도 (흰색 테이프, 주황색 이은 선, 파란 길)."""
+        from .corridor import LH, LW, X0, Y1
+        k = self.r.corr
+        M = k._l2w(Y1)
+        M[:, 2] -= 0.5
+        t = cv2.warpAffine(k.E, M, (LW, LH), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP) > 0.4
+        m = np.full((LH, LW, 3), 30, np.uint8)
+        v = k.virtual
+        if v is not None and v.shape == t.shape:
+            m[v > 0] = (0, 150, 255)
+        m[t] = (235, 235, 235)
+        m = cv2.resize(m, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_NEAREST)
+        p = np.stack([(o.path[:, 0] - X0) * 1.5, (Y1 - o.path[:, 1]) * 1.5], 1).astype(np.int32)
+        cv2.polylines(m, [p], False, (235, 150, 40), 3, cv2.LINE_AA)
+        cx, cy = int(-X0 * 1.5), int(Y1 * 1.5)
+        cv2.rectangle(m, (cx - 9, cy - 16), (cx + 9, cy + 16), (90, 220, 90), -1)
+        h, w = m.shape[:2]
+        img[8:8 + h, img.shape[1] - w - 8:img.shape[1] - 8] = m
 
     def _loop(self):
         while self._run:

@@ -101,3 +101,26 @@ def test_bridge_gaps_line_and_corner():
     t[40:43, 50:110] = 1                                       # 모서리가 없는 직각
     v = bridge_gaps(t, seen, 42, 20)
     assert v[38:46, 28:36].any() and v[44:58, 28:36].any(1).all()
+
+
+def test_stops_for_obstacle_and_resumes():
+    from racer.pipeline import Racer
+    cfg = load_config(None, "safe", ["camera.pitch_deg=36", "camera.x_offset_cm=3"])
+    r = Racer(cfg, sim=True, track="lab", log=False, quiet=True, sim_start={"s0": 8.0})
+    ob = r.track.pts[75]
+    r.cam.boxes = [(ob[0], ob[1], 4.0)]
+    t0 = time.monotonic()
+    r.hold_until = t0 + 1.5
+    seen = []
+
+    def stop(rr):
+        if rr.last_why == "obstacle":
+            seen.append(time.monotonic())
+            if seen[-1] - seen[0] > 1.0 and rr.cam.boxes:
+                seen.append(float(np.hypot(*(rr.vehicle.pose()[0] - ob))))
+                assert abs(rr.vehicle.v) < 1
+                rr.cam.boxes = []                          # 치우면
+        return rr.vehicle.progress > 130 or time.monotonic() - t0 > 30
+    r.run(stop_when=stop)
+    assert seen and r.vehicle.progress > 130               # 멈췄다가 다시 출발해 지나간다
+    assert min(s for s in seen) > 16                       # 차 앞끝(약 12cm)이 물체에 닿기 전에 멈춤
