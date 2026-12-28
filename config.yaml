@@ -30,12 +30,12 @@ camera:
   buffer_count: 3             # 버퍼가 많으면 오래된 프레임이 쌓여 지연↑ → 최소화
   # 해석적 버드아이뷰용 카메라 모델 (calibrate_birdseye.py 결과가 있으면 그쪽을 사용)
   hfov_deg: 66.0
-  height_cm: 25.0
+  height_cm: 13.0              # 2026-12-28 실제 화면을 트랙 모양에 맞춰 계산 (자로 재서 확인할 것)
   pitch_deg: 13.0             # 아래로 기운 각. 출발 전에 자동으로 맞추고(auto_tilt), 못 맞추면 이 값을 쓴다
   y_from_rear_axle_cm: 8.0    # 원점(앞뒤 바퀴 가운데) → 카메라, 앞쪽 거리 (영상으로 어림. 자로 재서 고칠 것)
   x_offset_cm: 5.0            # 차 가운데 줄 → 카메라, 오른쪽이 + (영상으로 어림)
   # 카메라에 늘 걸려 보이는 내 차 부품 (화면 비율 x0, y0, x1, y1). 그 안의 파란색은 테이프로 보지 않는다
-  ignore_boxes: [[0.0, 0.68, 0.18, 1.0]]     # 왼쪽 아래 초음파 센서
+  ignore_boxes: []            # 예: [[0.0, 0.68, 0.18, 1.0]] = 왼쪽 아래 초음파 센서 (2026-12-28 센서를 옮겨서 비움)
   roll_deg: 0.0               # 카메라 옆 기울기. corridor.auto_tilt 가 출발 전에 맞춤
   yaw_deg: 0.0                # 카메라가 오른쪽을 보면 +
   homography_file: null       # 예: calib/homography.npy (ground cm -> lores px)
@@ -74,6 +74,7 @@ lane:
     max_blind_cm: 60.0          # 테이프가 화면에 하나도 없을 때 기억한 지도만으로 갈 수 있는 한도, 넘으면 정지
     min_path_cm: 12.0           # 갈 길이 이보다 짧으면 정지
     start_free_cm: 45.0         # 출발 때 카메라에 안 보이는 차 앞 이 거리까지는 비었다고 본다
+    one_line_start: true        # 두 줄이 다 안 보이면 한 줄과 직각 코너로 각도를 맞춤. 차를 출발 직선과 나란히 놓을 것
     auto_tilt: true             # 출발 전 대기 중에 두 줄을 보고 카메라 기울기를 스스로 맞춤 (직선에 놓을 것)
   corner:                       # 직각 커브 (racer/corner.py). differential 전용
     enabled: true

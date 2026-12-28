@@ -148,6 +148,8 @@ class CorridorTracker:
         got = {}
         for side in (-1, 1):
             k = (x * side > 0.12 * self.w) & (x * side < 1.1 * self.w) & (y < near + 20)
+            cnt = np.bincount(rows[k], minlength=m.shape[0])       # 옆으로 뻗은 테이프가 있는 줄은 방향 계산에서 뺀다
+            k &= cnt[rows] <= 6
             for lim in (3.0, 2.0, 1.6):
                 if k.sum() < 12 or np.ptp(y[k]) < 5:
                     break
@@ -157,13 +159,20 @@ class CorridorTracker:
         got = {k: v for k, v in got.items() if abs(v[0][0]) < 0.45}
         if not got:
             return
+        far = 0.0
         ref = min(got, key=lambda k: got[k][1])                # 더 곧게 보이는 줄의 방향을 두 줄에 같이 쓴다
         m0 = got[ref][0][0]
         lines = [np.array([m0, np.polyval(p, near + 5) - m0 * (near + 5)]) for p, _ in got.values()]
         if len(lines) == 1:                                    # 한 줄만 보이면 차선 폭만큼 떨어진 곳에 나머지 줄
             lines.append(lines[0] - np.array([0.0, ref * self.w * math.hypot(1, m0)]))
-        for p in lines:
-            q = np.array([[np.polyval(p, v), v] for v in (-20.0, near + 3.0)])
+            # 보이는 줄이 바깥으로 꺾이면(안쪽 코너) 안 보이는 바깥 벽은 거기서 차선 폭만큼 더 간다.
+            # 카메라에 보이는 칸은 바로 뒤 _integrate 가 실제 영상으로 덮어쓰므로 안 보이는 곳에만 남는다
+            off = (x - np.polyval(lines[0], y)) * ref
+            arm = (off > 5.0) & (off < 16.0) & (y > 15.0)
+            if arm.sum() >= 15:
+                far = float(np.percentile(y[arm], 20)) + self.w
+        for i, p in enumerate(lines):
+            q = np.array([[np.polyval(p, v), v] for v in (-20.0, max(near + 3.0, far if i else 0.0))])
             wx, wy = self._to_world(q, self.x, self.y, self.th)
             a, b = [(int(round(u - 0.5)), int(round(v - 0.5))) for u, v in zip(wx, wy)]
             cv2.line(self.E, a, b, 1.0, 2)
@@ -381,7 +390,7 @@ class CorridorDriver:
         return v, d, -2 * d / self.B
 
 
-def _trace(m, own=None):
+def _trace(m, own=None, edges=False):
     """영상 맨 아래쪽에서 시작해 테이프 한 줄의 가운데 점을 위로 따라간다. 꺾이거나 끊기면 멈춘다. 반환 (N,2) u,v"""
     h, w = m.shape
 
@@ -415,7 +424,7 @@ def _trace(m, own=None):
             du = 0.8 * du + 0.2 * (n - u)
         u, miss = n, 0
         width = b - a if width is None else 0.9 * width + 0.1 * (b - a)
-        pts.append((n, v + 0.5))
+        pts.append((n, v + 0.5, a, b) if edges else (n, v + 0.5))
     return np.array(pts)
 
 
@@ -483,4 +492,101 @@ def fit_camera_tilt(blue, cam, size, lane_w, thr, own=None):
                     best = (e, float(p), float(r), w)
     if best[0] >= 1e8:
         return None
-    return best[1], best[2], best[3]
+    g = np.linalg.inv(ground_to_image_h(dict(cam, pitch_deg=best[1], roll_deg=best[2], yaw_deg=0.0), size)) @ P
+    x, y = g[0] / g[2], g[1] / g[2]
+    d = np.array([x[1] + x[3] - x[0] - x[2], y[1] + y[3] - y[0] - y[2]])
+    d /= np.hypot(*d)
+    c = np.array([float(cam.get("x_offset_cm", 0.0)), float(cam["y_from_rear_axle_cm"])])
+    lat = [d[1] * (x[i] - c[0]) - d[0] * (y[i] - c[1]) for i in (0, 2)]
+    return best[1], best[2], best[3], -math.degrees(math.atan2(d[0], d[1])), 0.5 * (lat[0] + lat[1])
+
+
+def fit_camera_one_line(blue, cam, size, thr, own=None):
+    """한 줄만 보일 때: 그 줄이 직각으로 꺾이는 것과 테이프 굵기가 일정한 것을 이용해 카메라 각도를 찾는다.
+    차가 출발 직선과 나란히 놓였다고 보고, 줄이 비스듬하게 보이는 만큼은 카메라가 옆을 본 것(yaw)으로 친다.
+    반환 (pitch_deg, roll_deg, 오차, yaw_deg, 테이프 굵기 cm, 카메라에서 줄까지 옆 거리 cm) 또는 None."""
+    from .lane.birdseye import ground_to_image_h
+    if (blue.shape[1], blue.shape[0]) != tuple(size):
+        blue = cv2.resize(blue, tuple(size), interpolation=cv2.INTER_LINEAR)
+    m = (blue > 128 + thr).astype(np.uint8)
+    if own is not None:
+        m[own == 0] = 0
+    q = _trace(m, own, edges=True)
+    if len(q) < 30:
+        return None
+    lab = cv2.connectedComponents(m, connectivity=8)[1]
+    comp = lab == lab[int(q[0, 1]), int(q[0, 0])]
+    while len(q) >= 30:
+        p = np.polyfit(q[:, 1], q[:, 0], 1)
+        if np.std(q[:, 0] - np.polyval(p, q[:, 1])) < 0.8:
+            break
+        q = q[: int(0.92 * len(q))]
+    if len(q) < 30:
+        return None
+    q = q[: max(30, int(0.92 * len(q)))]
+    ea, eb = np.polyfit(q[:, 1], q[:, 2], 1), np.polyfit(q[:, 1], q[:, 3], 1)
+    v0, v1 = q[0, 1], q[-1, 1]
+    P = np.array([(np.polyval(e, v), v, 1.0) for e in (ea, eb) for v in (v0, v1)]).T    # 왼쪽 가장자리 가까운/먼, 오른쪽
+    rows, cols = np.nonzero(comp[: int(v1) + 1])
+    if len(rows) < 60:
+        return None
+    k = max(1, len(rows) // 1500)
+    A = np.stack([cols[::k] + 0.5, rows[::k] + 0.5, np.ones(len(rows[::k]))])
+    base = dict(cam, yaw_deg=0.0)
+
+    def solve(pitch, roll):
+        Hi = np.linalg.inv(ground_to_image_h(dict(base, pitch_deg=pitch, roll_deg=roll), size))
+        g, h = Hi @ P, Hi @ A
+        sg = np.sign(g[2, 0])
+        if not (np.sign(g[2]) == sg).all():
+            return None
+        x, y = g[0] / g[2], g[1] / g[2]
+        d = np.array([x[1] + x[3] - x[0] - x[2], y[1] + y[3] - y[0] - y[2]])
+        d /= np.hypot(*d) + 1e-9
+        r = np.array([d[1], -d[0]])                         # 줄의 오른쪽 방향
+        w0, w1 = r @ (x[2] - x[0], y[2] - y[0]), r @ (x[3] - x[1], y[3] - y[1])
+        tw = 0.5 * (w0 + w1)
+        if d[1] < 0.5 or min(w0, w1) < 1.0 or tw > 8.0:
+            return None
+        ok = np.sign(h[2]) == sg
+        gx, gy = h[0, ok] / h[2, ok] - 0.5 * (x[0] + x[2]), h[1, ok] / h[2, ok] - 0.5 * (y[0] + y[2])
+        lat, lon = gx * r[0] + gy * r[1], gx * d[0] + gy * d[1]
+        side = 1.0 if np.median(lat) >= 0 else -1.0
+        lat = lat * side
+        use = (lat > 1.3 * tw) & (lat < 1.3 * tw + 22) & (lon < 150)
+        if use.sum() < 40:
+            return None
+        b = ((lat[use] - 1.3 * tw) / 1.5).astype(int)
+        n = np.bincount(b)
+        good = np.flatnonzero(n >= 4)
+        if len(good) < 5:
+            return None
+        lonu = lon[use]
+        c = np.array([0.5 * (lonu[b == i].min() + lonu[b == i].max()) for i in good])
+        ext = np.array([np.ptp(lonu[b == i]) for i in good])
+        g2 = ext > 0.6 * np.median(ext)                     # 화면 끝에서 비스듬히 잘린 칸은 뺀다
+        if g2.sum() < 5:
+            return None
+        sl = np.polyfit(good[g2] * 1.5, c[g2], 1)[0]
+        ang = math.degrees(math.atan(sl))                   # 직각에서 벗어난 정도
+        e = ((w1 / w0 - 1.0) / 0.08) ** 2 + (ang / 3.0) ** 2 + (roll / 4.0) ** 2
+        yaw = -math.degrees(math.atan2(d[0], d[1]))
+        # 차가 줄과 나란할 때 카메라에서 줄 가운데까지의 옆 거리 (+오른쪽)
+        cx, cy = float(cam.get("x_offset_cm", 0.0)), float(cam["y_from_rear_axle_cm"])
+        lat0 = r @ (0.25 * x.sum() - cx, 0.25 * y.sum() - cy)
+        return e, yaw, tw, lat0
+
+    best = None
+    for step, span in ((3.0, None), (1.0, 3.0), (0.25, 1.0)):
+        ps = np.arange(8, 60.1, step) if span is None else best[1] + np.arange(-span, span + .01, step)
+        rs = np.arange(-9, 9.1, step) if span is None else best[2] + np.arange(-span, span + .01, step)
+        for p in ps:
+            for r in rs:
+                z = solve(p, r)
+                if z and (best is None or z[0] < best[0]):
+                    best = (z[0], float(p), float(r), z[1], z[2], float(z[3]))
+        if best is None:
+            return None
+    if abs(best[3]) > 30:                                   # 이만큼 틀어져 있으면 차를 잘못 놓은 것
+        return None
+    return best[1], best[2], best[0], best[3], best[4], best[5]

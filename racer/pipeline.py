@@ -141,6 +141,7 @@ class Racer:
         # 파란 테이프 통로 주행 (lane.mode: corridor)
         self.corr = self.corr_drv = None
         self.tilt = None                         # (pitch, roll, 오차) 자동 보정 결과
+        self.tilt_one = False                    # True = 한 줄만 보고 맞춘 각도 (두 줄이 보이면 바꾼다)
         self.corr_out = None
         self.need_tilt = bool(cfg["lane"].get("corridor", {}).get("auto_tilt")) and not cam_cfg.get("homography_file")
         if self.diff and cfg["lane"].get("mode", "poly") == "corridor":
@@ -243,18 +244,29 @@ class Racer:
         return float(np.interp(t, ts, [x[1] for x in h])), float(np.interp(t, ts, [x[2] for x in h]))
 
     def _fit_tilt(self, blue):
-        from .corridor import fit_camera_tilt
+        from .corridor import fit_camera_one_line, fit_camera_tilt
         from .lane.birdseye import ground_to_image_h
         cam = self.cfg["camera"]
         if cam.get("homography_file"):
             return
-        r = fit_camera_tilt(blue, cam, self.lores, self.corr.w, self.corr.thr, self.corr.own)
-        if r and r[2] < 1.5 and (self.tilt is None or r[2] < self.tilt[2] + 0.5):
-            self.tilt = r
-            cam["pitch_deg"], cam["roll_deg"] = r[0], r[1]
-            self.corr.set_homography(ground_to_image_h(cam, self.lores))
-            if self.logger:
-                self.logger.event(time.monotonic(), f"tilt pitch={r[0]:.1f} roll={r[1]:.1f} err={r[2]:.2f}")
+        r = fit_camera_tilt(blue, dict(cam, yaw_deg=0.0), self.lores, self.corr.w, self.corr.thr, self.corr.own)
+        if r and (r[2] >= 1.0 or abs(r[1]) > 6.0 or abs(r[3]) > 30.0):
+            r = None
+        one = r is None
+        if one and (self.tilt is None or self.tilt_one) and self.cfg["lane"]["corridor"].get("one_line_start"):
+            z = fit_camera_one_line(blue, cam, self.lores, self.corr.thr, self.corr.own)
+            if z and z[2] < 4.0:                 # 길 가운데 = 보이는 줄에서 차선 폭의 절반
+                r = (z[0], z[1], z[2], z[3], z[5] - (0.5 if z[5] > 0 else -0.5) * self.corr.w)
+        if r is None or not (self.tilt is None or self.tilt_one or r[2] < self.tilt[2] + 0.5):
+            return
+        self.tilt, self.tilt_one = r, one
+        # 차는 길 가운데에 나란히 놓였다고 본다 → 남는 방향·옆 위치 차이는 카메라가 달린 모양 때문
+        cam["pitch_deg"], cam["roll_deg"], cam["yaw_deg"] = r[0], r[1], r[3]
+        cam["x_offset_cm"] = float(np.clip(-r[4], -10.0, 10.0))
+        self.corr.set_homography(ground_to_image_h(cam, self.lores))
+        if self.logger:
+            self.logger.event(time.monotonic(), f"tilt{1 if one else 2} pitch={r[0]:.1f} roll={r[1]:.1f} yaw={r[3]:.1f} "
+                                                f"x={cam['x_offset_cm']:.1f} err={r[2]:.2f}")
 
     def _corridor_lane_loop(self):
         last, prev, t_fit, moving = 0, None, -1e9, False

@@ -41,7 +41,7 @@ def test_chroma_from_padded_yuv420():
 def test_lab_track_full_pipeline(real, configured):
     from racer.lane.birdseye import ground_to_image_h
     from racer.pipeline import Racer
-    cfg = load_config(None, "safe", [f"camera.pitch_deg={real}"])
+    cfg = load_config(None, "safe", [f"camera.pitch_deg={real}", "camera.height_cm=25"])
     r = Racer(cfg, sim=True, track="lab", log=False, quiet=True, sim_start={"s0": 8.0})
     cfg["camera"]["pitch_deg"] = configured                    # 설정이 실제와 달라도 출발 전에 맞춰야 한다
     r.corr.set_homography(ground_to_image_h(cfg["camera"], r.lores))
@@ -70,3 +70,18 @@ def test_stops_without_tape():
     t0 = time.monotonic()
     r.run(stop_when=lambda rr: time.monotonic() - t0 > 2.0)
     assert r.vehicle.progress < 9 and r.last_why == "no_tilt"      # 줄이 안 보이면 출발 자체를 하지 않는다
+
+
+def test_one_line_start_with_turned_camera():
+    """카메라가 오른쪽으로 15도 돌아가 왼쪽 테이프가 안 보여도 각도를 맞추고 첫 코너들을 돈다 (2026-12-28 실차 상황)."""
+    from racer.lane.birdseye import ground_to_image_h
+    from racer.pipeline import Racer
+    cfg = load_config(None, "safe", ["camera.pitch_deg=36", "camera.yaw_deg=15", "camera.x_offset_cm=3"])
+    r = Racer(cfg, sim=True, track="lab", log=False, quiet=True, sim_start={"s0": 8.0})
+    cfg["camera"].update(pitch_deg=13.0, yaw_deg=0.0, x_offset_cm=5.0)
+    r.corr.set_homography(ground_to_image_h(cfg["camera"], r.lores))
+    t0 = time.monotonic()
+    r.hold_until = t0 + 2.0
+    r.run(stop_when=lambda rr: rr.vehicle.progress > 150 or time.monotonic() - t0 > 30)
+    assert r.tilt_one and abs(r.tilt[0] - 36) < 3 and abs(cfg["camera"]["yaw_deg"] - 15) < 4
+    assert r.vehicle.progress > 150 and r.vehicle.off_track == 0
