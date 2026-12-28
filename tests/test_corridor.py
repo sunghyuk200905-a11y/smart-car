@@ -85,3 +85,19 @@ def test_one_line_start_with_turned_camera():
     r.run(stop_when=lambda rr: rr.vehicle.progress > 150 or time.monotonic() - t0 > 30)
     assert r.tilt_one and abs(r.tilt[0] - 36) < 3 and abs(cfg["camera"]["yaw_deg"] - 15) < 4
     assert r.vehicle.progress > 150 and r.vehicle.off_track == 0
+
+
+def test_bridge_gaps_line_and_corner():
+    from racer.corridor import bridge_gaps
+    seen = np.ones((130, 120), np.uint8)
+    t = np.zeros((130, 120), np.uint8)
+    t[5:125, 64:67] = 1                                        # 멀쩡한 오른쪽 줄
+    t[5:45, 40:43] = 1
+    t[65:125, 40:43] = 1                                       # 왼쪽 줄 가운데 20cm 가 없음
+    v = bridge_gaps(t, seen, 42, 20)
+    assert v[46:64, 38:45].any(1).all() and not v[:, 48:60].any()      # 끊긴 곳만 잇고 길은 막지 않는다
+    t = np.zeros((130, 120), np.uint8)
+    t[60:125, 30:33] = 1
+    t[40:43, 50:110] = 1                                       # 모서리가 없는 직각
+    v = bridge_gaps(t, seen, 42, 20)
+    assert v[38:46, 28:36].any() and v[44:58, 28:36].any(1).all()

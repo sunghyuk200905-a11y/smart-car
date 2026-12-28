@@ -75,6 +75,8 @@ lane:
     min_path_cm: 12.0           # 갈 길이 이보다 짧으면 정지
     start_free_cm: 45.0         # 출발 때 카메라에 안 보이는 차 앞 이 거리까지는 비었다고 본다
     one_line_start: true        # 두 줄이 다 안 보이면 한 줄과 직각 코너로 각도를 맞춤. 차를 출발 직선과 나란히 놓을 것
+    max_gap_cm: 42.0            # 테이프가 이 길이까지 끊겨도 이어진 것으로 본다 (0 = 끔)
+    gap_extend_cm: 20.0         # 맞은편 끝이 아직 안 보이면 끊긴 끝을 이만큼 연장
     auto_tilt: true             # 출발 전 대기 중에 두 줄을 보고 카메라 기울기를 스스로 맞춤 (직선에 놓을 것)
   corner:                       # 직각 커브 (racer/corner.py). differential 전용
     enabled: true

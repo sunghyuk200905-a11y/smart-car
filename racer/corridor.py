@@ -24,6 +24,76 @@ K3 = np.ones((3, 3), np.uint8)
 CROSS = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
 
 
+_g = np.mgrid[-9:10, -9:10].astype(np.float32)
+_r = np.hypot(_g[0], _g[1])
+_ring = ((_r >= 3.5) & (_r <= 9.5)).astype(np.float32)
+_KX, _KY = _ring * _g[1] / np.maximum(_r, 1), _ring * _g[0] / np.maximum(_r, 1)
+
+
+def tape_ends(tape, seen):
+    """테이프가 끊긴 끝. 반환 [(x, y, dx, dy)] 격자 좌표, d = 줄이 이어질 방향. 못 본 곳과 닿은 끝은 뺀다."""
+    t = tape.astype(np.float32)
+    b = cv2.BORDER_CONSTANT
+    n = cv2.filter2D(t, cv2.CV_32F, _ring, borderType=b)
+    sx = cv2.filter2D(t, cv2.CV_32F, _KX, borderType=b)
+    sy = cv2.filter2D(t, cv2.CV_32F, _KY, borderType=b)
+    R = np.hypot(sx, sy) / np.maximum(n, 1)                     # 둘레 테이프가 한쪽에만 몰려 있으면 1 에 가깝다
+    cand = ((tape > 0) & (n >= 6) & (R > 0.9)).astype(np.uint8)
+    k, lab = cv2.connectedComponents(cand, connectivity=8)
+    H, W = tape.shape
+    out = []
+    for i in range(1, k):
+        r, c = np.nonzero(lab == i)
+        d = -np.array([sx[r, c].sum(), sy[r, c].sum()])
+        d /= np.hypot(*d) + 1e-9
+        j = int(np.argmax(c * d[0] + r * d[1]))
+        x, y = float(c.mean() + ((c[j] - c.mean()) * d[0] + (r[j] - r.mean()) * d[1]) * d[0]), \
+            float(r.mean() + ((c[j] - c.mean()) * d[0] + (r[j] - r.mean()) * d[1]) * d[1])
+        ok = True
+        for q in (3.0, 5.0):
+            u, v = int(round(x + q * d[0])), int(round(y + q * d[1]))
+            if not (0 <= u < W and 0 <= v < H) or not seen[v, u] or tape[v, u]:
+                ok = False
+        if ok:
+            out.append((x, y, float(d[0]), float(d[1])))
+    return out
+
+
+def bridge_gaps(tape, seen, max_gap, extend):
+    """끊긴 테이프를 잇는 가상의 줄 (uint8). ① 같은 줄 위의 두 끝 ② 직각으로 만나는 두 끝 ③ 짝이 없으면 조금 연장."""
+    v = np.zeros_like(tape)
+    E = tape_ends(tape, seen)
+    used = [False] * len(E)
+    pairs = []
+    for i in range(len(E)):
+        for j in range(i + 1, len(E)):
+            a, b = np.array(E[i][:2]), np.array(E[j][:2])
+            da, db = np.array(E[i][2:]), np.array(E[j][2:])
+            w = b - a
+            L = float(np.hypot(*w))
+            if L < 1.0 or L > 1.4 * max_gap:
+                continue
+            u = w / L
+            if L <= max_gap and da @ u > 0.93 and -(db @ u) > 0.93:
+                pairs.append((L, i, j, [a, b]))
+                continue
+            det = da[0] * db[1] - da[1] * db[0]
+            if abs(det) > 0.75:                                 # 거의 직각: 두 줄을 늘려 만나는 점 = 없어진 모서리
+                s = (w[0] * db[1] - w[1] * db[0]) / det
+                t = (w[0] * da[1] - w[1] * da[0]) / det
+                if -3 < s < 0.8 * max_gap and -3 < t < 0.8 * max_gap:
+                    pairs.append((abs(s) + abs(t), i, j, [a, a + s * da, b]))
+    for L, i, j, pts in sorted(pairs, key=lambda p: p[0]):
+        if used[i] or used[j]:
+            continue
+        used[i] = used[j] = True
+        cv2.polylines(v, [np.round(np.array(pts)).astype(np.int32)], False, 1, 2)
+    for (x, y, dx, dy), u in zip(E, used):
+        if not u and extend > 0:
+            cv2.line(v, (int(round(x)), int(round(y))), (int(round(x + extend * dx)), int(round(y + extend * dy))), 1, 2)
+    return v
+
+
 @dataclass
 class CorridorOut:
     t: float = 0.0
@@ -46,6 +116,9 @@ class CorridorTracker:
         self.thr = float(c["blue_min"])
         self.near_free = float(c["start_free_cm"])
         self.ld = float(c["lookahead_cm"])
+        self.gap = float(c.get("max_gap_cm", 0.0))
+        self.gap_ext = float(c.get("gap_extend_cm", 0.0))
+        self.virtual = None                                        # 끊긴 곳을 이은 가상의 줄 (차량 격자)
         self.src = src_size
         self.own = np.full((src_size[1], src_size[0]), 255, np.uint8)      # 0 = 내 차 부품이 가리는 곳
         for a, b, c1, d in cfg["camera"].get("ignore_boxes") or []:
@@ -240,6 +313,17 @@ class CorridorTracker:
 
     # ---------------------------------------------------------------- planning
     def _plan(self):
+        if self.gap <= 0:
+            return self._search(0.0, 0.0)
+        p, n = self._search(self.gap, self.gap_ext)
+        if n < 30.0:                                            # 이은 줄이 진짜 길을 막았을 수 있다 → 덜 잇고 다시
+            for g, e in ((self.gap, 0.0), (0.6 * self.w, 0.0)):
+                q, m = self._search(g, e)
+                if m > max(30.0, 1.5 * n):
+                    return q, m
+        return p, n
+
+    def _search(self, gap, ext):
         M = self._l2w(Y1)
         M[:, 2] -= 0.5
         tape = cv2.warpAffine(self.E, M, (LW, LH), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP) > 0.4
@@ -252,6 +336,9 @@ class CorridorTracker:
             free[r0:cy + 3, cx - 7:cx + 8] = 1
         cv2.circle(free, (cx, cy), 9, 1, -1)
         tape = tape.astype(np.uint8)
+        if gap > 0:
+            self.virtual = bridge_gaps(tape, seen, gap, ext)
+            tape = tape | self.virtual
         block = cv2.dilate(tape, np.ones((7, 7), np.uint8))         # 테이프의 작은 틈은 메운다
         clear = cv2.distanceTransform(1 - tape, cv2.DIST_L2, 3)
         # 지나온 길 막기
