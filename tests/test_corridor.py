@@ -202,3 +202,19 @@ def test_weak_wheels_still_finish_sharp_corner():
     r.run(stop_when=lambda rr: np.hypot(*(rr.vehicle.pose()[0] - goal)) < 13 or time.monotonic() - t0 > 40)
     assert np.hypot(*(r.vehicle.pose()[0] - goal)) < 14 and r.vehicle.off_track == 0
     assert r.corr.k_go < 0.45 and r.corr.k_turn < 0.35
+
+
+def test_learns_weak_right_wheel_and_saves_map(tmp_path):
+    """오른쪽 바퀴가 약하고 반응이 늦어도 비율을 바로 배우고, 달린 지도를 저장한다 (2026-12-28 18:36 실차)."""
+    from racer.pipeline import Racer
+    cfg = load_config(None, "safe", ["camera.pitch_deg=36", "camera.x_offset_cm=0", "sim.open_loop_speed_error=0.4",
+                                      "sim.track_width_error=1.43", "sim.right_wheel_gain=0.5", "sim.sensor_latency_ms=60"])
+    r = Racer(cfg, sim=True, track="sharp", log=False, quiet=True, sim_start={"s0": 5.0})
+    r.vehicle.tau = 0.3
+    goal, t0 = r.track.pts[-25], time.monotonic()
+    r.hold_until = t0 + 2.0
+    r.run(stop_when=lambda rr: np.hypot(*(rr.vehicle.pose()[0] - goal)) < 13 or time.monotonic() - t0 > 40)
+    assert np.hypot(*(r.vehicle.pose()[0] - goal)) < 14 and r.vehicle.off_track == 0
+    assert r.corr.bias > 0.002 and r.corr.k_turn > 0.12
+    r.corr.save_map(str(tmp_path))
+    assert (tmp_path / "map.png").exists() and (tmp_path / "map.npz").exists()

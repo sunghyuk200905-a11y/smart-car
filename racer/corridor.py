@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 
 import cv2
@@ -139,6 +140,7 @@ class CorridorOut:
     n_tape: int = 0
     k_go: float = 1.0            # 실제 움직임 / 명령 (직진, 회전). 배터리가 약하거나 바퀴가 미끄러지면 1 보다 작다
     k_turn: float = 1.0
+    bias: float = 0.0            # 직진 명령 1cm 마다 저절로 도는 각 (rad, 오른쪽 +)
     target: tuple = (0.0, 0.0)   # 지금 향해 갈 점 (차량 좌표)
 
 
@@ -184,7 +186,10 @@ class CorridorTracker:
         self.frames = 0
         self.k_turn = self.k_turn0                                 # 실제 회전 / 명령 회전 (달리면서 다시 배운다)
         self.k_go = self.k_go0
+        self.bias = 0.0                                            # 직진 명령 1cm 마다 저절로 도는 각 (rad, 오른쪽 +): 한쪽 바퀴가 약하면 0 이 아니다
         self.n_go = self.n_turn = 0                                # 비율을 배운 횟수
+        self.win = np.zeros(5)                                     # 배우기 창: 명령 이동·회전, 실제 이동·회전, 프레임 수
+        self.St, self.rt, self.Sg, self.rg = np.zeros((2, 2)), np.zeros(2), 0.0, 0.0
         self.last_path = None                                      # 직전 길 (월드)
 
     # ---------------------------------------------------------------- geometry
@@ -221,26 +226,17 @@ class CorridorTracker:
         self.blind = 0.0 if out.seen else self.blind + abs(ds) + 12.0 * abs(dth)
         out.blind_cm = self.blind if self.frames or out.seen else 1e9
         rds, rdth = ds, dth                                        # 명령 그대로의 이동·회전
-        ds, dth = ds * self.k_go, dth * self.k_turn
+        ds, dth = rds * self.k_go, rdth * self.k_turn + rds * self.bias
         th0 = self.th
         mid = th0 + 0.5 * dth
         px, py, pth = self.x + ds * math.cos(mid), self.y + ds * math.sin(mid), th0 + dth
         if out.seen and self.frames > 0:
             pts = np.stack([cols + 0.5 + X0, 100.0 - rows - 0.5], 1)
             u = 1.0 if self.n_go < 20 else 0.0                     # 비율을 아직 모를 때는 예측에서 더 벗어나도 된다
-            px, py, pth = self._match(pts, px, py, pth, max(abs(ds), u * abs(rds)), max(abs(dth), 0.5 * abs(rdth)))
-        # 명령 대비 실제 비율을 천천히 배운다 (배터리·미끄러짐)
+            px, py, pth = self._match(pts, px, py, pth, max(abs(ds), u * abs(rds)), max(abs(dth), 0.5 * abs(rdth)) + 0.02 * u * abs(rds))
         if out.seen and self.frames > 3:
-            if abs(rdth) > 0.02:                                   # 문턱은 명령 기준 (비율을 곱한 값으로 하면 약한 차에서 배우기를 멈춘다)
-                r = (pth - th0) / dth
-                self.n_turn += 1
-                g = 0.3 if self.n_turn < 15 else 0.15              # 처음에는 빨리 배운다
-                self.k_turn = min(1.6, max(0.08, self.k_turn * (1 + g * (min(3.0, max(0.0, r)) - 1))))
-            if rds > 0.4:
-                go = (px - self.x) * math.cos(mid) + (py - self.y) * math.sin(mid)
-                self.n_go += 1
-                g = 0.25 if self.n_go < 20 else 0.08
-                self.k_go = min(1.8, max(0.12, self.k_go * (1 + g * (min(3.0, max(0.0, go / ds)) - 1))))
+            go = (px - self.x) * math.cos(mid) + (py - self.y) * math.sin(mid)
+            self._learn(rds, rdth, go, pth - th0)
         self.x, self.y, self.th = px, py, pth
         if ds < 0:                                                 # 후진: 되돌아온 만큼 지나온 길에서 지운다
             c, s = math.cos(pth), math.sin(pth)
@@ -260,7 +256,46 @@ class CorridorTracker:
         out.pose = (self.x, self.y, self.th)
         out.k_go = self.k_go if self.n_go >= 12 else max(self.k_go, 0.75)      # 충분히 재기 전에는 세게 돌리지 않는다
         out.k_turn = self.k_turn if self.n_turn >= 8 else max(self.k_turn, 0.4)
+        out.bias = self.bias
         return out
+
+    def save_map(self, folder):
+        """달리면서 만든 테이프 지도를 남긴다: map.png (위 = 출발 방향, 1칸 = 0.5cm, 초록 = 지나온 길), map.npz."""
+        if self.frames < 5:
+            return
+        im = np.zeros((self.size, self.size, 3), np.uint8)
+        im[self.S > 0] = 45
+        im[self.E > 0.4] = 255
+        for x, y in self.trail:
+            cv2.circle(im, (int(x), int(y)), 1, (0, 255, 0), -1)
+        r, c = np.nonzero(self.S)
+        a, b, d, e = max(0, r.min() - 5), r.max() + 5, max(0, c.min() - 5), c.max() + 5
+        view = cv2.rotate(im[a:b, d:e], cv2.ROTATE_90_COUNTERCLOCKWISE)     # 출발 방향(+x)이 위로
+        cv2.imwrite(os.path.join(folder, "map.png"), cv2.resize(view, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST))
+        np.savez_compressed(os.path.join(folder, "map.npz"), tape=np.round(self.E * 255).astype(np.uint8), seen=self.S,
+                            trail=np.array(self.trail), pose=(self.x, self.y, self.th),
+                            ratio=(self.k_go, self.k_turn, self.bias))
+
+    def _learn(self, rds, rdth, go, turn):
+        """명령 대비 실제 이동·회전 비율과 좌우 바퀴 차이를 배운다 (배터리·미끄러짐·약한 바퀴).
+        바퀴가 늦게 반응하는 것에 속지 않게 몇 프레임씩 묶어서 최소제곱으로 맞춘다."""
+        self.win += (rds, rdth, go, turn, 1.0)
+        a, w, g, t, n = self.win
+        if n < 6:
+            return
+        self.win = np.zeros(5)
+        if abs(a) < 0.5 and abs(w) < 0.05:
+            return
+        x = np.array([w, a])
+        self.St, self.rt = 0.96 * self.St + np.outer(x, x), 0.96 * self.rt + x * t
+        P = np.diag([0.01, 9.0])                                   # 처음 어림값을 믿는 정도
+        k, b = np.linalg.solve(self.St + P, self.rt + P @ np.array([self.k_turn0, 0.0]))
+        self.k_turn, self.bias = min(1.6, max(0.1, float(k))), min(0.04, max(-0.04, float(b)))
+        self.n_turn += 6 * (abs(w) >= 0.05)
+        if abs(a) >= 0.5:
+            self.Sg, self.rg = 0.95 * self.Sg + a * a, 0.95 * self.rg + a * g
+            self.k_go = min(1.8, max(0.12, (self.rg + 2.8 * self.k_go0) / (self.Sg + 2.8)))
+            self.n_go += 6
 
     def _extend_start(self, m):
         """출발 자리는 직선이라고 보고, 보이는 두 줄을 카메라에 안 보이는 차 옆·뒤까지 이어 지도에 그린다."""
@@ -595,6 +630,7 @@ class CorridorDriver:
             v *= min(self.boost_max, self._gain(out.k_go))
             lim = self.dmax * abs(v) if self.why == "drive" else 1e9
             d *= min(self.boost_max, self._gain(out.k_turn))
+            d += 0.5 * self.B * out.bias * v / max(out.k_turn, 0.15)       # 약한 쪽으로 휘는 만큼 미리 반대로
             d = max(-lim, min(lim, d))
         return v, d, -2 * d / self.B
 

@@ -612,6 +612,11 @@ class Racer:
         if self.sim or self.mock:
             self.ard.stop()
         if self.logger:
+            if self.corr is not None:
+                try:
+                    self.corr.save_map(self.logger.dir)
+                except Exception as e:                       # 지도 저장 실패가 정지를 막으면 안 된다
+                    print('map save failed:', e)
             self.logger.close()
 
     def control_rate_stats(self):
