@@ -54,9 +54,22 @@ def tape_ends(tape, seen):
             u, v = int(round(x + q * d[0])), int(round(y + q * d[1]))
             if not (0 <= u < W and 0 <= v < H) or not seen[v, u] or tape[v, u]:
                 ok = False
-        if ok:
+        if ok and not _is_corner(tape, x, y, d):
             out.append((x, y, float(d[0]), float(d[1])))
     return out
+
+
+def _is_corner(tape, x, y, d):
+    """끝처럼 보이지만 뾰족한 모서리(두 줄이 좁은 각으로 만남)인가: 뒤쪽 4~11cm 에서 테이프가 옆으로 벌어져 있으면 모서리."""
+    x0, y0 = max(0, int(x) - 13), max(0, int(y) - 13)
+    r, c = np.nonzero(tape[y0:int(y) + 14, x0:int(x) + 14])
+    u, v = c + x0 - x, r + y0 - y
+    along, side = -(u * d[0] + v * d[1]), u * d[1] - v * d[0]
+    for a in (4.0, 6.0, 8.0):
+        q = side[(along >= a) & (along < a + 3.0) & (np.abs(side) < 0.75 * (a + 3.0))]
+        if len(q) >= 4 and np.ptp(q) > 6.0:
+            return True
+    return False
 
 
 def bridge_gaps(tape, seen, max_gap, extend):
@@ -90,6 +103,11 @@ def bridge_gaps(tape, seen, max_gap, extend):
         cv2.polylines(v, [np.round(np.array(pts)).astype(np.int32)], False, 1, 2)
     for (x, y, dx, dy), u in zip(E, used):
         if not u and extend > 0:
+            k = np.arange(3.0, extend + 2.0)
+            c = np.clip(np.round(x + k * dx).astype(int), 0, tape.shape[1] - 1)
+            r = np.clip(np.round(y + k * dy).astype(int), 0, tape.shape[0] - 1)
+            if tape[r, c].any():                                # 다른 줄 옆구리에 가서 닿는 연장은 길을 막는 가짜 벽
+                continue
             cv2.line(v, (int(round(x)), int(round(y))), (int(round(x + extend * dx)), int(round(y + extend * dy))), 1, 2)
     return v
 
@@ -356,7 +374,9 @@ class CorridorTracker:
                 continue
             dx, dy = tx - self.x, ty - self.y
             lx, ly = -dx * s + dy * c, dx * c + dy * s
-            cv2.circle(block, (int(lx - X0), int(Y1 - ly)), int(0.6 * self.w), 1, -1)
+            rad = int(min(0.6 * self.w, math.hypot(dx, dy) - 6.0))  # 제자리에서 돌거나 후진한 뒤 내 자리까지 막지 않게
+            if rad > 0:
+                cv2.circle(block, (int(lx - X0), int(Y1 - ly)), rad, 1, -1)
             if back > 60:
                 break
         cv2.circle(block, (cx, cy), 4, 0, -1)

@@ -150,3 +150,23 @@ def test_recover_reverses_then_gives_up():
     assert log[-1][0] == "drive" and log[-1][1] > 0           # 다시 보이면 바로 출발
     run(40.0, np.zeros((0, 2)), 0.0)
     assert log[-1][1:] == (0.0, 0.0)                          # 끝내 못 찾으면 멈춘다
+
+
+def test_sharp_corner_is_not_a_gap():
+    """뾰족한 모서리를 끊긴 줄로 보고 맞은편 벽까지 이어 출구를 막으면 안 된다 (2026-12-28 16:22 실차 상황)."""
+    from racer.corridor import bridge_gaps
+    seen = np.ones((130, 120), np.uint8)
+    t = np.zeros((130, 120), np.uint8)
+    cv2.polylines(t, [np.array([[50, 125], [50, 50], [15, 85]])], False, 1, 2)      # 안쪽 줄: 뾰족한 모서리
+    cv2.polylines(t, [np.array([[72, 125], [72, 30], [41, 30], [5, 66]])], False, 1, 2)
+    assert not bridge_gaps(t, seen, 42, 20)[33:47, 35:65].any()
+
+
+def test_sharp_track_full_pipeline():
+    from racer.pipeline import Racer
+    cfg = load_config(None, "safe", ["camera.pitch_deg=30", "camera.yaw_deg=4", "camera.x_offset_cm=-1"])
+    r = Racer(cfg, sim=True, track="sharp", log=False, quiet=True, sim_start={"s0": 5.0})
+    goal, t0 = r.track.pts[-25], time.monotonic()
+    r.hold_until = t0 + 2.0
+    r.run(stop_when=lambda rr: np.hypot(*(rr.vehicle.pose()[0] - goal)) < 13 or time.monotonic() - t0 > 40)
+    assert np.hypot(*(r.vehicle.pose()[0] - goal)) < 14 and r.vehicle.off_track == 0

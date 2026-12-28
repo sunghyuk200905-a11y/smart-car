@@ -146,6 +146,8 @@ def make_track(name="oval", lane_width=45.0, objects=True, scenario=None):
         return _corner_track(V, lane_width)
     if name == "lab":
         return _measured_track(LAB_LEFT, LAB_RIGHT, LAB_MID)
+    if name == "sharp":
+        return _measured_track(SHARP_LEFT, SHARP_RIGHT, SHARP_MID)
     raise ValueError(name)
 
 
@@ -178,6 +180,12 @@ LAB_RIGHT = [(23.6, -1.9), (23.8, -37.3), (55.8, -37.4), (53.1, -102.9), (-11.0,
              (56.0, -198.9), (-26.9, -199.1)]
 LAB_MID = [(11.9, 0), (13.6, -50.6), (42.7, -50.5), (41.3, -92.9), (-21.8, -92.7), (-22.3, -113.0), (45.7, -149.7),
            (46.0, -188.9), (-26.0, -188.7)]
+
+
+# 2026-12-28 다시 깐 트랙의 첫 코너 (주행 화면에서 어림): 왼쪽 줄이 뾰족하게 꺾여 135도쯤 되돌아간다. 그 뒤 모양은 임의.
+SHARP_LEFT = [(0, 0), (0, -71), (-60, -11), (-88, -11)]
+SHARP_RIGHT = [(22, 0), (22, -91), (-9, -91), (-67, -33), (-88, -33)]
+SHARP_MID = [(11, 0), (11, -79), (-7, -79), (-64, -22), (-88, -22)]
 
 
 def _measured_track(left, right, mid):
