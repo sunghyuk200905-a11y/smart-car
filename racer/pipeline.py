@@ -154,6 +154,7 @@ class Racer:
             else:
                 self.corr, self.corr_drv = CorridorTracker(cfg, H, self.lores), CorridorDriver(cfg)
             self.corr_map = hasattr(self.corr, "locate")
+            self._map_pending = 5 if self.corr_map else 0
             from .obstacle import ObstacleWatch
             self.obst = ObstacleWatch(cfg, self.corr)
             self.corner = self.corner_det = None
@@ -294,8 +295,8 @@ class Racer:
             for home in ((False, True) if k.home is not None else (False,)):   # 평소 출발 자리는 점수가 조금 나빠도 먼저 믿는다
                 z = k.locate(blue, free or home, dps, home=home)
                 q = k.q
-                if home and z is not None and z[2] > 0.85 and (best is None or best[0] > 0.6):
-                    q -= 2.2
+                if home and z is not None and z[2] > 0.85:
+                    q -= 5.0
                 if z is not None and (best is None or q < best[0]):
                     best = (q, z, dict(cam, roll_deg=float(cam["roll_deg"]) + k.dr_best))
         r = best[1] if best else None
@@ -303,14 +304,16 @@ class Racer:
             cam.update(best[2])
             k.set_homography(ground_to_image_h(cam, self.lores))
         was = k.mode
+        if self._map_pending and time.monotonic() > self.hold_until:
+            self._map_pending -= 1                               # 출발 시각이 지나면 몇 번만 더 찾아보고, 못 찾으면 예전 방식으로 간다
         if r is None:
             cam.update(keep)
             k.set_homography(ground_to_image_h(cam, self.lores))
-            k.mode, k.pose0 = "free", None
+            k.mode, k.pose0, self._map_last = "free", None, None
         else:
             x, dp, inl, err = r
             i = int(np.argmin(np.hypot(*(k.map.line - x[:2]).T)))
-            a = (x[2] - k.map.head[i] + math.pi) % (2 * math.pi) - math.pi      # 차는 길과 나란히 놓였다 → 남는 각은 카메라가 옆을 본 것
+            a = (x[2] - k.map.straight(i, x[2]) + math.pi) % (2 * math.pi) - math.pi      # 차는 길과 나란히 놓였다 → 남는 각은 카메라가 옆을 본 것
             if abs(a) > math.pi / 2:
                 a -= math.copysign(math.pi, a)
             c, s = math.cos(x[2] - a), math.sin(x[2] - a)
@@ -318,8 +321,17 @@ class Racer:
             k.set_homography(ground_to_image_h(cam, self.lores))
             uv = k._pixels(blue)
             x2, dp2, inl, err = k._refine(uv, (x[0], x[1], x[2] - a), (6, 6, 0.02, 1.0), 8, True, 0.0, 100.0)
-            k.mode, k.pose0, k.dp, k.fit = "map", x2, dp2, (inl, err)
-            self.tilt = (cam["pitch_deg"], cam["roll_deg"], err, cam["yaw_deg"], 0.0)
+            # 트랙이 아닌 곳에서 우연히 맞는 것을 거른다: 카메라 각도가 말이 되고, 두 번 연속 같은 자리여야 믿는다
+            sane = abs(cam["yaw_deg"]) < 24 and 20 < cam["pitch_deg"] < 48 and abs(cam["roll_deg"]) < 8 and inl > 0.8 and k.frac > 0.5 and k.looks_like_tape(blue)
+            last, self._map_last = getattr(self, "_map_last", None), (x2.copy() if sane else None)
+            if sane and last is not None and np.hypot(*(last[:2] - x2[:2])) < 8 and abs(last[2] - x2[2]) < 0.2:
+                k.mode, k.pose0, k.dp, k.fit = "map", x2, dp2, (inl, err)
+                self.tilt = (cam["pitch_deg"], cam["roll_deg"], err, cam["yaw_deg"], 0.0)
+                self._map_pending = 0
+            else:                                                # 아직 못 믿음 → 다음에 다시
+                cam.update(keep)
+                k.set_homography(ground_to_image_h(cam, self.lores))
+                k.mode, k.pose0 = "free", None
         if self.logger and (r is not None or was != k.mode):
             self.logger.event(time.monotonic(), f"map {k.mode}" + (f" at={i}cm match={inl:.2f} err={err:.2f} pitch={cam['pitch_deg']:.1f} yaw={cam['yaw_deg']:.1f} roll={cam['roll_deg']:.1f} q={best[0]:.2f}" if r is not None else ""))
 
@@ -335,7 +347,7 @@ class Racer:
             last = seq
             waiting = time.monotonic() < self.hold_until
             if not moving:                      # 대기 중: 차를 옮겨 놓을 수 있으므로 지도를 매번 새로 시작
-                if auto and (waiting or self.tilt is None) and time.monotonic() - t_fit > 1.0:
+                if auto and (waiting or self.tilt is None or self._map_pending) and time.monotonic() - t_fit > 1.0:
                     c_ = fr.c.copy()
                     self._fit_tilt(c_)
                     self._find_on_map(c_)
@@ -343,7 +355,7 @@ class Racer:
                 self.corr.reset()
                 self.obst.reset()
                 prev = None
-                moving = not waiting and not (self.need_tilt and self.tilt is None)
+                moving = not waiting and not (self.need_tilt and self.tilt is None) and not (auto and self._map_pending)
             t0 = time.perf_counter()
             cur = self._motion_at(fr.t)
             ds, dth = (0.0, 0.0) if prev is None else (cur[0] - prev[0], cur[1] - prev[1])
@@ -375,7 +387,7 @@ class Racer:
             vt, d, w = self.corr_drv.boost(out, vt, d)
             hw_stop = self._check_hardware(now)
             holding = now < self.hold_until
-            no_tilt = self.need_tilt and self.tilt is None      # 각도를 모르면 바닥 위치가 틀리므로 출발하지 않는다
+            no_tilt = self.need_tilt and (self.tilt is None or self._map_pending > 0)      # 각도를 모르면 바닥 위치가 틀리므로 출발하지 않는다
             if hw_stop or holding or no_tilt:
                 vt = d = w = 0.0
                 self.corr_drv.pivoting = False

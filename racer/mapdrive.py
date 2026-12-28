@@ -53,6 +53,17 @@ class TrackMap:
         self.box = (ox - 4, oy - 4, ox + w + 4, oy + h + 4)
 
 
+    def straight(self, i, th, span=26):
+        """i 둘레에서 가장 곧은 곳의 방향. 차는 코너 바로 앞뒤에서도 직선에 나란히 놓이므로 둥글린 길의 방향을 쓰면 안 된다."""
+        k = (i + np.arange(-span, span + 1)) % self.n
+        b = np.array([np.abs(_wrap(self.head[(j + np.arange(-6, 7)) % self.n] - self.head[j])).max() for j in k])
+        b = b + 0.004 * np.abs(np.arange(-span, span + 1))
+        k = k[b <= max(0.12, float(b.min()) + 0.02)]            # 곧은 곳들 중 지금 차 방향과 가장 가까운 것 (코너 앞뒤로 두 직선이 있다)
+        e = _wrap(self.head[k] - th)
+        e = np.abs(np.where(np.abs(e) > math.pi / 2, _wrap(e + math.pi), e))
+        return float(self.head[k[int(np.argmin(e))]])
+
+
 class MapTracker(CorridorTracker):
     """CorridorTracker 와 같은 자리에 끼워 쓴다. mode = 'map' (지도 위 주행) | 'free' (예전 방식)."""
 
@@ -162,6 +173,7 @@ class MapTracker(CorridorTracker):
             if nc < 20 or nc < 0.35 * len(p):
                 return x, dp, 0.0, 9.0
             inl, err = float(good[cnt].mean()), float(np.minimum(r[cnt], 7).mean())
+            self.frac = float((good & cnt).mean())               # 화면의 파란 점 전체 중 지도로 설명되는 비율
             if j == it - 1:
                 break
             gx = (d01 - d00) * (1 - fv) + (d11 - d10) * fv
@@ -208,6 +220,13 @@ class MapTracker(CorridorTracker):
             return few                                           # 보일 테이프가 적어서 판단할 수 없음
         m = cv2.dilate((blue > 128 + self.thr).astype(np.uint8), np.ones((5, 5), np.uint8))
         return float(1.0 - m[v[k].astype(int), u[k].astype(int)].mean())
+
+    def looks_like_tape(self, blue):
+        """가까운 바닥의 파란 것이 가는 줄인가 (옷·벽 같은 큰 덩어리면 False)."""
+        m = ((blue > 128 + self.thr) & (self.wmap[95.0] > 0)).astype(np.uint8) if 95.0 in self.wmap else (blue > 128 + self.thr).astype(np.uint8)
+        k = max(3, int(round(13 * blue.shape[1] / 160))) | 1
+        n = cv2.countNonZero(m)
+        return n > 60 and cv2.countNonZero(cv2.erode(m, np.ones((k, k), np.uint8))) < 0.02 * n
 
     def locate(self, blue, yaw_free=False, dps=(0.0,), near=None, home=False):
         """지도 전체에서 내 자리를 찾는다. 카메라 각도는 맞춰져 있다고 본다. 반환 (자세, dp, 비율, 오차) 또는 None."""
