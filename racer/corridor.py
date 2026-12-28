@@ -689,14 +689,20 @@ def _trace(m, own=None, edges=False):
             if not c:
                 miss += 1
                 if miss > 3:
-                    break
+                    if len(pts) >= 10:
+                        break
+                    pts, width, u, du, miss = [], None, None, 0.0, 0
                 continue
             a, b = c[0]
             if b - a > 1.45 * width + 3:            # 가로 테이프를 만남
-                break
+                if len(pts) >= 10:
+                    break
+                pts, width, u, du, miss = [], None, None, 0.0, 0
+                continue
         if a == 0 or b == w or cut(v, a, b):                        # 화면 옆에서 잘린 부분은 가운데를 알 수 없다
-            if pts:
+            if len(pts) >= 10:
                 break
+            pts, width, u, du, miss = [], None, None, 0.0, 0        # 화면 옆에서 잘린 울퉁불퉁한 끝을 잡은 것 → 위에서 다시 시작
             continue
         n = 0.5 * (a + b)
         if u is not None:

@@ -218,3 +218,15 @@ def test_learns_weak_right_wheel_and_saves_map(tmp_path):
     assert r.corr.bias > 0.002 and r.corr.k_turn > 0.12
     r.corr.save_map(str(tmp_path))
     assert (tmp_path / "map.png").exists() and (tmp_path / "map.npz").exists()
+
+
+def test_fit_tilt_with_ragged_tape_at_the_side():
+    """줄이 화면 옆으로 나가는 끝이 울퉁불퉁해도 두 줄로 각도를 맞춘다 (2026-12-28 18:58 실차: no_tilt)."""
+    from racer.corridor import fit_camera_tilt
+    cfg = load_config(None, "safe")
+    m = np.zeros((240, 320), np.uint8)
+    cv2.fillPoly(m, [np.array([[78, 0], [87, 0], [2, 158], [0, 158], [0, 124]])], 1)
+    cv2.fillPoly(m, [np.array([[148, 0], [153, 0], [319, 155], [319, 200], [313, 200]])], 1)
+    m[200:207, 316:318] = 1                                    # 끝의 부스러기
+    r = fit_camera_tilt((113 + 60 * m).astype(np.uint8), dict(cfg["camera"], yaw_deg=0.0), (320, 240), 22.0, 18.0)
+    assert r is not None and 28 < r[0] < 45 and r[2] < 1.0
