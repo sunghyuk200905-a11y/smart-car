@@ -189,3 +189,16 @@ def test_boost_only_when_wheels_are_weak():
     assert d.boost(CorridorOut(k_go=0.9, k_turn=0.9), 25.0, 10.0)[:2] == (25.0, 10.0)
     v, t, _ = d.boost(CorridorOut(k_go=0.5, k_turn=0.3), 20.0, 10.0)
     assert 37 < v < 39 and t == 20.0                           # 최대 2배
+
+
+def test_weak_wheels_still_finish_sharp_corner():
+    """실제로는 명령의 30%(직진), 18%(회전)만 움직여도 첫 코너를 돈다 (2026-12-28 18:00 실차 기록)."""
+    from racer.pipeline import Racer
+    cfg = load_config(None, "safe", ["camera.pitch_deg=36", "camera.x_offset_cm=0", "sim.open_loop_speed_error=0.3",
+                                      "sim.track_width_error=1.67"])
+    r = Racer(cfg, sim=True, track="sharp", log=False, quiet=True, sim_start={"s0": 5.0})
+    goal, t0 = r.track.pts[-25], time.monotonic()
+    r.hold_until = t0 + 2.0
+    r.run(stop_when=lambda rr: np.hypot(*(rr.vehicle.pose()[0] - goal)) < 13 or time.monotonic() - t0 > 40)
+    assert np.hypot(*(r.vehicle.pose()[0] - goal)) < 14 and r.vehicle.off_track == 0
+    assert r.corr.k_go < 0.45 and r.corr.k_turn < 0.35

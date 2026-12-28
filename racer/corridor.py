@@ -153,6 +153,7 @@ class CorridorTracker:
         self.ld = float(c["lookahead_cm"])
         self.gap = float(c.get("max_gap_cm", 0.0))
         self.gap_ext = float(c.get("gap_extend_cm", 0.0))
+        self.k_go0, self.k_turn0 = float(c.get("k_go_start", 1.0)), float(c.get("k_turn_start", 1.0))
         self.pad, self.open_end = 7, False                         # 테이프 둘레 여유(칸), 길 끝이 아직 못 본 곳으로 이어지나
         self.min_len = 30.0
         self.virtual = None                                        # 끊긴 곳을 이은 가상의 줄 (차량 격자)
@@ -181,8 +182,9 @@ class CorridorTracker:
         self.trail = [(self.x, self.y)]
         self.blind = 0.0
         self.frames = 0
-        self.k_turn = 1.0                                          # 실제 회전 / 명령 회전
-        self.k_go = 1.0
+        self.k_turn = self.k_turn0                                 # 실제 회전 / 명령 회전 (달리면서 다시 배운다)
+        self.k_go = self.k_go0
+        self.n_go = self.n_turn = 0                                # 비율을 배운 횟수
         self.last_path = None                                      # 직전 길 (월드)
 
     # ---------------------------------------------------------------- geometry
@@ -218,21 +220,27 @@ class CorridorTracker:
         out = CorridorOut(t=t, seq=seq, n_tape=len(rows), seen=len(rows) >= 25)
         self.blind = 0.0 if out.seen else self.blind + abs(ds) + 12.0 * abs(dth)
         out.blind_cm = self.blind if self.frames or out.seen else 1e9
+        rds, rdth = ds, dth                                        # 명령 그대로의 이동·회전
         ds, dth = ds * self.k_go, dth * self.k_turn
         th0 = self.th
         mid = th0 + 0.5 * dth
         px, py, pth = self.x + ds * math.cos(mid), self.y + ds * math.sin(mid), th0 + dth
         if out.seen and self.frames > 0:
             pts = np.stack([cols + 0.5 + X0, 100.0 - rows - 0.5], 1)
-            px, py, pth = self._match(pts, px, py, pth, ds, dth)
+            u = 1.0 if self.n_go < 20 else 0.0                     # 비율을 아직 모를 때는 예측에서 더 벗어나도 된다
+            px, py, pth = self._match(pts, px, py, pth, max(abs(ds), u * abs(rds)), max(abs(dth), 0.5 * abs(rdth)))
         # 명령 대비 실제 비율을 천천히 배운다 (배터리·미끄러짐)
         if out.seen and self.frames > 3:
-            if abs(dth) > 0.02:
+            if abs(rdth) > 0.02:                                   # 문턱은 명령 기준 (비율을 곱한 값으로 하면 약한 차에서 배우기를 멈춘다)
                 r = (pth - th0) / dth
-                self.k_turn = min(1.6, max(0.25, self.k_turn * (1 + 0.15 * (min(2.0, max(0.0, r)) - 1))))
-            if ds > 0.4:
+                self.n_turn += 1
+                g = 0.3 if self.n_turn < 15 else 0.15              # 처음에는 빨리 배운다
+                self.k_turn = min(1.6, max(0.08, self.k_turn * (1 + g * (min(3.0, max(0.0, r)) - 1))))
+            if rds > 0.4:
                 go = (px - self.x) * math.cos(mid) + (py - self.y) * math.sin(mid)
-                self.k_go = min(1.8, max(0.3, self.k_go * (1 + 0.08 * (min(2.0, max(0.0, go / ds)) - 1))))
+                self.n_go += 1
+                g = 0.25 if self.n_go < 20 else 0.08
+                self.k_go = min(1.8, max(0.12, self.k_go * (1 + g * (min(3.0, max(0.0, go / ds)) - 1))))
         self.x, self.y, self.th = px, py, pth
         if ds < 0:                                                 # 후진: 되돌아온 만큼 지나온 길에서 지운다
             c, s = math.cos(pth), math.sin(pth)
@@ -250,7 +258,8 @@ class CorridorTracker:
             self.last_path = np.stack(self._to_world(out.path, self.x, self.y, self.th), 1)
             out.target = self._target(out.path)
         out.pose = (self.x, self.y, self.th)
-        out.k_go, out.k_turn = self.k_go, self.k_turn
+        out.k_go = self.k_go if self.n_go >= 12 else max(self.k_go, 0.75)      # 충분히 재기 전에는 세게 돌리지 않는다
+        out.k_turn = self.k_turn if self.n_turn >= 8 else max(self.k_turn, 0.4)
         return out
 
     def _extend_start(self, m):
