@@ -44,7 +44,17 @@ class ObstacleWatch:
             return None
         fy, fc = float(np.median(Y[ok])), float(np.median(C[ok]))
         odd = (ok & ((Y < fy - self.dark) | (C < fc - self.chroma))).astype(np.uint8)
-        odd = cv2.morphologyEx(odd, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))      # 골판지 이음새·틈 (5cm 보다 가는 것) 제거
+        odd = cv2.morphologyEx(odd, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        n, lab, st, _ = cv2.connectedComponentsWithStats(odd, connectivity=8)
+        for i in range(1, n):                    # 골판지 이음새·틈처럼 가늘고 긴 것은 물체가 아니다
+            if st[i, cv2.CC_STAT_AREA] < self.min_area:
+                odd[lab == i] = 0
+                continue
+            r, c = np.nonzero(lab == i)
+            (_, (w, h), _) = cv2.minAreaRect(np.stack([c, r], 1).astype(np.float32))
+            w, h = max(w, h) + 1.0, min(w, h) + 1.0
+            if w > 12.0 and len(r) / w < 4.5:
+                odd[lab == i] = 0
         if not odd.any():
             return None
         s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(path, axis=0).T))])
