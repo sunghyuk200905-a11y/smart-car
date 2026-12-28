@@ -1,0 +1,10 @@
+#!/bin/bash
+# 파란 테이프 길 (지도 안 씀): ~/goblue [초]   아무 키나 누르면 정지
+cd ~/rc_racer
+S="map.file=null speed=16 slow_speed=12 pivot_dps=100 k_go_start=1.0 k_turn_start=0.6 boost_max=1.8"
+a=();for k in $S;do a+=(--set lane.corridor.$k);done
+(sleep 6;echo "*** ANY KEY = STOP ***")&
+python3 main.py --mode safe --view --record --start-delay 5 --duration ${1:-6} "${a[@]}" "${@:2}" &
+p=$!
+trap ~/stop INT TERM HUP
+while kill -0 $p 2>/dev/null;do read -sn1 -t.3 && ~/stop;done
